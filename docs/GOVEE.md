@@ -88,6 +88,25 @@ If it prints nothing: (a) LAN Control not enabled in the app, (b) lamp not on LA
 Local Network permission denied (System Settings → Privacy & Security → Local Network), (d) multicast
 blocked by router/AP isolation → use `lumenctl scan --ip 192.168.1.23`.
 
+Also check:
+* **macOS firewall** (System Settings → Network → Firewall). Observed 2026-11-29: it held inbound UDP replies to an
+  ad-hoc-signed test script until the user answered its prompt. It also prompted for `lumenctl` and for `Lumen.app`;
+  once `Lumen.app` was allowed, the held replies were released. The `socketfilterfw` process logs held flows.
+* Quit `Lumen` before using `lumenctl`: both use UDP 4002. With the app running, `lumenctl status` found neither lamp.
+* **Guest Wi-Fi.** This was the cause on 2026-11-29: the lamps were on the router's guest network and the Mac was
+  not. With LAN Control on, nothing answered, not even unicast to every address of the Mac's subnet. After both lamps
+  moved to the Mac's network, `lumenctl scan` found them.
+
+**Confirmed on real hardware (2026-11-29):** two `H16B0`, Wi-Fi firmware 1.01.14, answer both `scan` and `devStatus`.
+`lumenctl set` with brightness and RGB colour was accepted by both: `devStatus` read back 40 % red and 40 % blue (one
+lamp still reported its old colour 300 ms after the command and the new one on later reads). Power off, power on and
+white 3000 K at 40 % also read back correctly on both. Fades are not tested. Open issue: for about 10 s after the first
+power-off, `lumenctl` run with the device *id* (multicast discovery only) failed 6 lookups in a row, so two `--on`
+commands were never sent; a repeat addressed by *IP* (adds a unicast scan) had no failures. One run each, cause not
+proven. Setting `ip` on a lamp in `config.json` makes the app send the unicast scan too. Before the colour test, both reported `colorTemInKelvin` 1000, below the 2000–9000 range this app
+assumes; what range the lamp accepts is unverified. Discovery with one scan datagram per call found neither lamp in
+2 of 8 runs of 2.5 s; with three datagrams per call (current code) 8 of 8 found both.
+
 ## 6. Bluetooth LE (no Wi-Fi)
 
 **Why:** it removes the biggest risk in this project (does the Floor Lamp 3 speak Govee's LAN API?) and works with
@@ -120,7 +139,31 @@ the router off. **How:** `GoveeBLEDriver` (portable, tested) + `BluetoothCentral
 
 ### First-run checklist
 ```
-swift run lumenctl ble scan                  # ★ lines = Govee lamps (name like ihoment_H6xxx_ABCD)
-swift run lumenctl ble probe <id>            # watch the lamp, note which steps worked
-swift run lumenctl ble set <id> --on --brightness 40 --kelvin 3000 --profile segmented
+./scripts/lumenctl-ble.sh scan               # ★ lines = Govee lamps (name like ihoment_H6xxx_ABCD or Govee_H16B0_ABCD)
+./scripts/lumenctl-ble.sh probe <id>         # watch the lamp, note which steps worked
+./scripts/lumenctl-ble.sh set <id> --on --brightness 40 --kelvin 3000 --profile segmented
 ```
+The script wraps `lumenctl` in a small `.app` so that it has its own Bluetooth permission. Run bare from a process that
+declares none, macOS kills it with `SIGABRT` (observed on macOS 27.2 from an IDE-hosted shell; not tried in Terminal).
+
+### First test on a real lamp (2026-11-29, `Govee_H16B0_XXXX`)
+The setup has two lamps (one left, one right); only this one has shown up in scans, and which side it is on is unknown.
+
+**Observed**
+* Connecting and GATT discovery work. The lamp drops the link **10.0 s after connecting**, both with probe commands
+  every 3 s and with `aa 01` keep-alives every 2 s (macOS logs it as remotely initiated).
+* No notification came back for the plaintext queries `aa 01` / `aa 04`.
+* Probe steps 1–4 were written without response, so delivery is not confirmed; steps 5–9 failed with "not connected".
+* Govee service `…1910` has `…2b10` (read, notify), `…2b11` (read, write, write-no-response, notify) and
+  `…2b12` (read), which reads `01 02 00 …`. A second service `02F00000-…-FE00` is present (purpose unknown; untouched).
+
+**Likely, not proven:** this lamp ignores plaintext frames and needs an encrypted session. The
+[lasswellt/govee-homeassistant v2026.8.5 notes](https://newreleases.io/project/github/lasswellt/govee-homeassistant/release/v2026.8.5)
+(MIT project) say newer models silently discard plaintext frames and take the same 20-byte frames wrapped in AES-GCM
+after a session handshake; their field test was on an H1270, not an H16B0. A summary of that project's protocol
+reference ties this to "version 2" on `…2b12`; neither that section nor the byte layout has been checked directly.
+Until this is solved, **the Bluetooth driver should be assumed not to work with this lamp.**
+
+**Other routes:** Wi-Fi LAN Control (implemented here; H16B0 discovery and status are confirmed, see §5) or
+Matter (the [CSA listing](https://csa-iot.org/csa_product/govee-floor-lamp-3/) for "Govee Floor Lamp 3", product ID
+`0x16B0`, shows Wi-Fi and Bluetooth; matching that ID to H16B0 is an inference).

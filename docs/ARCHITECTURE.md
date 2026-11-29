@@ -61,8 +61,8 @@ Run: `swift test` (Swift ≥ 5.9; developed against 6.1.3 on Linux). `swift run 
 * Receive path: a dedicated `Thread` per UDP socket → `AsyncStream<Datagram>` → actor. No locks held across awaits.
 * App layer: `AppModel` is `@MainActor`; `SystemSignals`/`FocusMonitor` are plain classes that hop into the
   Conductor with `Task { await … }`.
-* `willSleep` is the one place that blocks (≤ 2 s on the main thread) so lamps are told to switch off before the
-  Mac sleeps.
+* `willSleep` (≤ 2 s) and `willTerminate` (≤ 5 s) are the two places that block the main thread, so lamps are told to
+  switch off before the Mac sleeps or the app exits (see SIGNALS.md, "Lifecycle details").
 
 ## 5. Persistence
 * `~/Library/Application Support/Lumen/config.json` — pretty-printed, sorted keys, human-editable. Time anchors

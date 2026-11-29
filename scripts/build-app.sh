@@ -8,8 +8,9 @@ cd "$(dirname "$0")/.."
 ARCHS=()
 [ "${1:-}" = "universal" ] && ARCHS=(--arch arm64 --arch x86_64)
 
-swift build -c release --product Lumen "${ARCHS[@]}"
-BIN="$(swift build -c release --product Lumen "${ARCHS[@]}" --show-bin-path)/Lumen"
+# macOS ships bash 3.2, where `set -u` rejects "${ARCHS[@]}" if the array is empty — hence the `+` guard.
+swift build -c release --product Lumen ${ARCHS[@]+"${ARCHS[@]}"}
+BIN="$(swift build -c release --product Lumen ${ARCHS[@]+"${ARCHS[@]}"} --show-bin-path)/Lumen"
 
 APP="build/Lumen.app"
 rm -rf "$APP"

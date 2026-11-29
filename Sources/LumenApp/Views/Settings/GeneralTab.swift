@@ -35,7 +35,7 @@ struct GeneralTab: View {
                 if !model.focusInfo.knownModes.isEmpty {
                     Text("Detected Focus modes: " + model.focusInfo.knownModes.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
                 }
-                Text("macOS does not expose the *name* of the active Focus through a public API. Lumen reads it from the system’s Focus database, which requires Full Disk Access (System Settings → Privacy & Security). Without it, Lumen can only tell that *a* Focus is on.")
+                Text("macOS does not expose the *name* of the active Focus through a public API. Lumen reads it from the system’s Focus database, which requires Full Disk Access (System Settings → Privacy & Security). Apple’s fallback only says whether *a* Focus is on, and it doesn’t work in locally signed builds.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 

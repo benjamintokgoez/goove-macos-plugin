@@ -159,6 +159,8 @@ public actor Conductor {
     private var manualEntries: [LampTarget: LampSetting] = [:]
     private var stepping = false
     private var rerun = false
+    /// Set by `shutDown()` and never cleared: from then on nothing but "off" is sent to the lamps.
+    private var isShutDown = false
     private var observer: (@Sendable (Snapshot) -> Void)?
 
     public init(config: Config, driver: LampDriver, time: TimeSource = SystemTimeSource(),
@@ -266,11 +268,47 @@ public actor Conductor {
         publish()
     }
 
+    // MARK: Shutdown
+
+    /// The app is about to quit: switch every lamp off, also while paused or overridden, and stop driving them.
+    /// Callers must bound the wait: an unreachable lamp takes a few seconds to give up on.
+    public func shutDown() async {
+        isShutDown = true
+        tracks.removeAll()
+        let ids = config.lamps.map(\.id)
+        // Right away, in case waiting for the in-flight step below uses up the caller's time.
+        await Conductor.switchOff(ids, driver, attempts: 1)
+        // A step that was already sending may still deliver an "on" frame. Let it finish, then have the last word.
+        while stepping { try? await Task.sleep(nanoseconds: 20_000_000) }
+        await Conductor.switchOff(ids, driver, attempts: 3)
+    }
+
+    /// Switch lamps off in parallel. A datagram can get lost, so ask each lamp afterwards and resend if it is still on.
+    private static func switchOff(_ ids: [LampID], _ driver: LampDriver, attempts: Int) async {
+        await withTaskGroup(of: Void.self) { group in
+            for lamp in ids {
+                group.addTask {
+                    for attempt in 1...attempts {
+                        do {
+                            // park at 1 %, like every other way of going dark (see `diff`)
+                            try await driver.apply(LampChange(power: false, brightness: 1), to: lamp)
+                            if attempt == attempts { return }
+                            if try await !driver.fetchState(of: lamp).on { return }
+                        } catch DriverError.stateUnknown {
+                            return // sent, and this transport can't read back
+                        } catch {}
+                        try? await Task.sleep(nanoseconds: 200_000_000)
+                    }
+                }
+            }
+        }
+    }
+
     // MARK: Loop
 
     public func run() async {
         await syncFromLamps()
-        while !Task.isCancelled {
+        while !Task.isCancelled && !isShutDown {
             await step(now: time.now())
             let delay = tracks.isEmpty ? tuning.idleInterval : tuning.frameInterval
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
@@ -279,6 +317,7 @@ public actor Conductor {
 
     /// One deterministic tick: evaluate rules, (re)target lamps, emit one frame per lamp. Exposed for tests.
     public func step(now: Date) async {
+        if isShutDown { return }
         if stepping { rerun = true; return }
         stepping = true
         defer { stepping = false }
@@ -292,7 +331,7 @@ public actor Conductor {
             await emitFrames(now: now)
             await reconcileIfDue(now: now)
             publish()
-        } while rerun
+        } while rerun && !isShutDown
     }
 
     // MARK: Targeting
@@ -356,6 +395,7 @@ public actor Conductor {
     private func emitFrames(now: Date) async {
         let caps = driver.capabilities
         for lamp in config.lamps.map(\.id) {
+            if isShutDown { return }
             guard let track = tracks[lamp] else { continue }
             if let r = retryAfter[lamp], now < r { continue }
             let (state, done) = track.state(at: now)
@@ -416,6 +456,7 @@ public actor Conductor {
         guard now.timeIntervalSince(lastReconcile) >= tuning.reconcileInterval, tracks.isEmpty else { return }
         lastReconcile = now
         for lamp in config.lamps.map(\.id) {
+            if isShutDown { return }
             do {
                 let actual = try await driver.fetchState(of: lamp)
                 online[lamp] = true

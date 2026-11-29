@@ -324,7 +324,7 @@ func cmdBLE(_ a: Args) async {
             if govee.isEmpty { print("No Govee device seen (\(devices.count) other Bluetooth devices around). Power-cycle the lamp, move closer, and close the Govee app on your phone.") }
             for d in govee { print("★ \(d.id)  \(d.name ?? "?")  \(d.rssi) dBm  sku \(GoveeBLE.sku(fromName: d.name) ?? "?")") }
             if a.flags.contains("all") { for d in devices where !d.isGovee { print("  \(d.id)  \(d.name ?? "(no name)")  \(d.rssi) dBm") } }
-            if !govee.isEmpty { print("\nNext: lumenctl ble probe <id>") }
+            if !govee.isEmpty { print("\nNext: ./scripts/lumenctl-ble.sh probe <id>") }
         } catch { fail("\(error)") }
     case "probe":
         guard let id = a.positional.dropFirst(2).first else { fail("usage: lumenctl ble probe <peripheral-id>") }
@@ -384,6 +384,9 @@ func cmdBLE(_ a: Args) async { fail("Bluetooth control is only available when bu
 #endif
 
 // MARK: entry
+
+// Flush per line even when stdout is a file or pipe, so `ble probe` steps show up while you watch the lamp.
+setvbuf(stdout, nil, _IOLBF, 0)
 
 let args = Args(Array(CommandLine.arguments.dropFirst()))
 switch args.positional.first ?? "help" {

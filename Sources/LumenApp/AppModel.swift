@@ -6,6 +6,9 @@ import LumenGovee
 import ServiceManagement
 import SwiftUI
 
+// AppKit drags in QuickDraw's C struct `ColorSpec`; a module-level alias makes ours win everywhere in the app.
+typealias ColorSpec = LumenCore.ColorSpec
+
 /// Owns the Conductor, the Govee driver, persistence and the signal providers; publishes state for SwiftUI.
 @MainActor
 final class AppModel: ObservableObject {
@@ -63,15 +66,16 @@ final class AppModel: ObservableObject {
 
         let c = Conductor(config: config, driver: r, dayState: store.loadDayState() ?? .init())
         conductor = c
+        let sig = SystemSignals(conductor: c)
+        sig.watchForQuit()
+        signals = sig
         await c.setObserver { [weak self] snap in
             Task { @MainActor in self?.receive(snap) }
         }
 
         if let lan { await scan(using: lan, firstRun: config.lamps.isEmpty) }
 
-        let sig = SystemSignals(conductor: c)
         sig.start()
-        signals = sig
         let fm = FocusMonitor { [weak self] info in
             Task { @MainActor in self?.receiveFocus(info) }
         }

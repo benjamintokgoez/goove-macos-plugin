@@ -25,8 +25,16 @@ final class SystemSignals: NSObject, @unchecked Sendable {
     private var lastPushed: State?
     private var timers: [Timer] = []
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
+    private var signalSources: [DispatchSourceSignal] = []
 
     init(conductor: Conductor) { self.conductor = conductor; super.init() }
+
+    /// Separate from `start()` so that quitting during the start-up scan switches the lamps off too.
+    func watchForQuit() {
+        // Posted for the Quit button and for the quit request macOS sends on shut down, restart and log out.
+        observe(.default, NSApplication.willTerminateNotification) { [weak self] in self?.willTerminate() }
+        quitOnTerminationSignals()
+    }
 
     func start() {
         state.frontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
@@ -56,7 +64,8 @@ final class SystemSignals: NSObject, @unchecked Sendable {
         timers.forEach { $0.invalidate() }
         observers.forEach { $0.0.removeObserver($0.1) }
         DistributedNotificationCenter.default().removeObserver(self)
-        timers = []; observers = []
+        signalSources.forEach { $0.cancel(); signal(Int32($0.handle), SIG_DFL) }
+        timers = []; observers = []; signalSources = []
     }
 
     @objc private func screenWasLocked(_ n: Notification) { mutate { $0.screenLocked = true } }
@@ -115,6 +124,29 @@ final class SystemSignals: NSObject, @unchecked Sendable {
             done.signal()
         }
         _ = done.wait(timeout: .now() + 2)
+    }
+
+    /// Switch the lamps off before the app goes away. The process exits as soon as this returns, so block the main
+    /// thread (≤ 5 s). The task is detached so that it can never end up waiting for that blocked thread.
+    private func willTerminate() {
+        let done = DispatchSemaphore(value: 0)
+        Task.detached(priority: .userInitiated) { [conductor] in
+            await conductor.shutDown()
+            done.signal()
+        }
+        _ = done.wait(timeout: .now() + 5)
+    }
+
+    /// `kill` / `pkill` would end the process without any AppKit notification: turn those signals into a normal quit.
+    /// (A force quit or `kill -9` can't be caught.)
+    private func quitOnTerminationSignals() {
+        signalSources = [SIGTERM, SIGINT].map { number in
+            signal(number, SIG_IGN)   // or the default action kills us before the dispatch source sees it
+            let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
+            source.setEventHandler { NSApp.terminate(nil) }
+            source.resume()
+            return source
+        }
     }
 
     // MARK: CoreMediaIO / CoreAudio probes

@@ -14,16 +14,24 @@ actor FakeDriver: LampDriver {
     private(set) var states: [LampID: LampState]
     private(set) var log: [(lamp: LampID, change: LampChange)] = []
     private var failing: Set<LampID> = []
+    private var losing: [LampID: Int] = [:]
+    private var onDelay: UInt64 = 0
 
     init(_ initial: [LampID: LampState], caps: DriverCapabilities = .init(minimumCommandInterval: 0, supportsFades: true)) {
         states = initial; capabilities = caps
     }
     func setFailing(_ ids: Set<LampID>) { failing = ids }
+    /// The next `n` commands to this lamp vanish without an error, like dropped UDP datagrams.
+    func loseNext(_ n: Int, for lamp: LampID) { losing[lamp] = n }
+    /// Commands other than "off" arrive this late.
+    func delayOnCommands(nanoseconds: UInt64) { onDelay = nanoseconds }
     func externalSet(_ lamp: LampID, _ s: LampState) { states[lamp] = s }
 
     func apply(_ change: LampChange, to lamp: LampID) async throws {
         if failing.contains(lamp) { throw DriverError.unreachable(lamp) }
+        if onDelay > 0, change.power != false { try await Task.sleep(nanoseconds: onDelay) }
         log.append((lamp, change))
+        if let n = losing[lamp], n > 0 { losing[lamp] = n - 1; return }
         var s = states[lamp] ?? .off
         if let p = change.power { s.on = p }
         if let b = change.brightness { s.brightness = Double(b) }
@@ -70,6 +78,71 @@ final class ConductorTests: XCTestCase {
         XCTAssertEqual(s.brightness, brightness, accuracy: 1.01, file: file, line: line)
         if let kelvin, case .kelvin(let k) = s.color { XCTAssertEqual(Double(k), Double(kelvin), accuracy: 30, file: file, line: line) }
         else if kelvin != nil { XCTFail("expected kelvin colour, got \(s.color)", file: file, line: line) }
+    }
+
+    // MARK: Shutting down (the app is quitting)
+
+    let lit = LampState(on: true, brightness: 80, color: .kelvin(4000))
+
+    func testShutDownSwitchesAllLampsOffEvenWhilePaused() async {
+        let t0 = mon(14)
+        let (c, d, _) = make(at: t0, initial: ["A": lit, "B": lit])
+        await c.pause(forSeconds: nil)
+        await c.shutDown()
+        for id in ["A", "B"] {
+            let on = await d.state(id)?.on
+            XCTAssertEqual(on, false, id)
+        }
+    }
+
+    func testNothingTurnsLampsBackOnAfterShutDown() async {
+        let t0 = mon(14)
+        let (c, d, time) = make(at: t0, initial: ["A": lit, "B": lit])
+        await c.step(now: t0)
+        await c.shutDown()
+        let sentByShutDown = await d.log.count
+
+        await c.adjustManual(lamp: nil, power: .on, brightness: 100)
+        await c.identify()
+        // long enough for drift correction, which would normally restore the wanted state
+        await run(c, time, from: t0.addingTimeInterval(1), seconds: 60, dt: 1)
+
+        let count = await d.log.count
+        XCTAssertEqual(count, sentByShutDown)
+        let on = await d.state("A")?.on
+        XCTAssertEqual(on, false)
+    }
+
+    func testShutDownResendsWhenTheOffCommandIsLost() async {
+        let t0 = mon(14)
+        let (c, d, _) = make(at: t0, initial: ["A": lit, "B": lit])
+        await d.loseNext(2, for: "A")
+        await c.shutDown()
+        let on = await d.state("A")?.on
+        XCTAssertEqual(on, false)
+    }
+
+    func testShutDownIsNotHeldUpByAnUnreachableLamp() async {
+        let t0 = mon(14)
+        let (c, d, _) = make(at: t0, initial: ["A": lit, "B": lit])
+        await d.setFailing(["A"])
+        await c.shutDown()   // must return
+        let on = await d.state("B")?.on
+        XCTAssertEqual(on, false)
+    }
+
+    func testShutDownHasTheLastWordOverAFrameStillOnItsWay() async throws {
+        let t0 = mon(14)
+        let (c, d, _) = make(at: t0, initial: [:])
+        await d.delayOnCommands(nanoseconds: 150_000_000)
+        let inFlight = Task { await c.step(now: t0) }   // switches both lamps on, slowly
+        try await Task.sleep(nanoseconds: 40_000_000)
+        await c.shutDown()
+        await inFlight.value
+        for id in ["A", "B"] {
+            let on = await d.state(id)?.on
+            XCTAssertEqual(on, false, id)
+        }
     }
 
     func testFirstStepJumpsToDaylightWhenLampStateUnknown() async {

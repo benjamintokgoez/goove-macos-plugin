@@ -9,7 +9,7 @@
 | Idle time | `CGEventSource.secondsSinceLastEventType(.combinedSessionState, …)` | none | poll 1.5 s | 🟡 |
 | Frontmost app | `NSWorkspace.didActivateApplicationNotification` | none | event | 🟡 |
 | Focus mode **name** | `~/Library/DoNotDisturb/DB/Assertions.json` + `ModeConfigurations.json` | **Full Disk Access** | poll 2 s (mtime) | parser ✅ (fixtures), file layout on macOS 26 **unverified** |
-| Focus on/off (no name) | `INFocusStatusCenter` (Intents) | Focus Status prompt | poll | 🟡 |
+| Focus on/off (no name) | `INFocusStatusCenter` (Intents) | Focus Status prompt + **Communication Notifications entitlement** | poll | ❌ not usable in ad-hoc builds |
 | Time / sun | `Calendar`, built-in NOAA-style solar calc | none (location typed in) | tick | ✅ |
 | LAN access to lamps | UDP 4001/4002/4003 + multicast | **Local Network** prompt | – | see GOVEE.md |
 
@@ -29,8 +29,10 @@ macOS has **no public API that returns the active Focus's name**. Options, in th
    and the app says so in Settings → General → Focus modes (with a button to the right System Settings pane).
    Risk: it is undocumented and could change on macOS 26 — the Diagnostics panel prints the raw identifier so the
    mapping can be fixed quickly, and rules can match either the display name or the identifier.
-2. **`INFocusStatusCenter` (implemented fallback).** Official; returns only `isFocused`. Lets a rule like
-   "any Focus is on → dim" work with no Full Disk Access.
+2. **`INFocusStatusCenter` (implemented fallback, currently unusable).** Official; returns only `isFocused`. It would let
+   a rule like "any Focus is on → dim" work with no Full Disk Access, but macOS 27.2 refused it in our ad-hoc build:
+   `DNDErrorDomain 1004 "App is missing Communication Notifications entitlement"`. The app checks its own signature for that
+   entitlement and doesn't query without it. So today **Focus rules need Full Disk Access**. Using the fallback needs a signed build with that entitlement.
 3. **Focus Filter App Intent (specified, not built).** The *officially supported* way to react to a specific Focus:
    the app ships a `SetFocusFilterIntent` ("Set Lumen scene"); the user opens System Settings → Focus → *Work* →
    Focus Filters → Add → Lumen and picks a scene; macOS then calls the intent when that Focus turns on/off.
@@ -42,6 +44,13 @@ macOS has **no public API that returns the active Focus's name**. Options, in th
 * **Sleep:** on `willSleep` the app sets `systemAsleep` and waits up to 2 s for the lamps to receive "off"
   (default rule "Mac asleep → Off", instant). If macOS doesn't wait for apps there, lamps may stay on until the
   next wake — then the rule fires once the Mac is awake and the app is running again (verify on real hardware).
+* **Quit, shut down, restart, log out:** the lamps are switched off before Lumen exits, even while automation is paused.
+  macOS sends running apps a quit request on shut down, so this and the Quit button both end in
+  `willTerminateNotification`. There the app blocks (≤ 5 s) while `Conductor.shutDown()` stops all other commands,
+  sends "off", reads each lamp back and resends if it is still on. `SIGTERM`/`SIGINT` (`pkill Lumen`, Ctrl-C) are turned
+  into a normal quit. **Not covered:** force quit, `kill -9`, a crash, or losing power. Verified 2026-11-29 on two
+  `H16B0` over Wi-Fi with a quit Apple event and `SIGTERM` (both off, exit within about 1 s; the `kill -9` control left
+  them on). A real shut down and the Quit button were not tried; Bluetooth lamps weren't either.
 * **Wake:** Wi-Fi often reconnects a few seconds after `didWake`. Commands that fail are retried with a 3 s back-off and
   the convergence loop fixes anything that slipped through.
 * **Login/boot:** the app is a Login Item (`SMAppService`), so "I just started my Mac" = first presence of the day

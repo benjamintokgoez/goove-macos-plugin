@@ -88,8 +88,13 @@ public actor GoveeLANDriver: LampDriver {
     @discardableResult
     public func discover(timeout: TimeInterval = 2.0, extraIPs: [String] = []) async -> [GoveeDevice] {
         start()
-        sendScan(extraIPs: extraIPs + Array(pinnedIPs.values))
-        try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+        // Ask several times: a single multicast datagram over Wi-Fi is easily lost, and with one request per call
+        // real lamps were sometimes missed.
+        let rounds = 3
+        for _ in 0..<rounds {
+            sendScan(extraIPs: extraIPs + Array(pinnedIPs.values))
+            try? await Task.sleep(nanoseconds: UInt64(timeout / Double(rounds) * 1_000_000_000))
+        }
         return knownDevices()
     }
 

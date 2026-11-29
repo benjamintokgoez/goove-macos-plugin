@@ -1,6 +1,7 @@
 import Foundation
 import Intents
 import LumenCore
+import Security
 
 /// Reads the active Focus mode.
 ///
@@ -67,8 +68,22 @@ final class FocusMonitor: @unchecked Sendable {
         onChange(next)
     }
 
+    private static let intentsUnusableNote = "; the on/off fallback doesn’t work in this build, so Focus rules stay inactive"
+
+    /// `INFocusStatusCenter` needs the Communication Notifications entitlement, which an ad-hoc signature doesn't
+    /// carry. Without it every query logs a system error, and the returned value doesn't reveal that, so check first.
+    private static let hasCommunicationEntitlement: Bool = {
+        guard let task = SecTaskCreateFromSelf(nil) else { return false }
+        let key = "com.apple.developer.usernotifications.communication" as CFString
+        return SecTaskCopyValueForEntitlement(task, key, nil) as? Bool ?? false
+    }()
+
     /// Boolean-only fallback via the Intents framework (macOS 12+).
     private func applyIntentsFallback(into next: inout Info) {
+        guard Self.hasCommunicationEntitlement else {
+            next.detail += Self.intentsUnusableNote
+            return
+        }
         let center = INFocusStatusCenter.default
         if !intentsRequested {
             intentsRequested = true
