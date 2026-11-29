@@ -18,6 +18,7 @@ struct DaylightTab: View {
                 HStack {
                     Menu("Presets") {
                         Button("Standard") { model.updateConfig { $0.curve = .standard } }
+                        Button("Dim evenings (for a 23:00 bedtime)") { model.updateConfig { $0.curve = .dimEvenings } }
                         Button("Early bird") { model.updateConfig { $0.curve = .earlyBird } }
                         Button("Night owl") { model.updateConfig { $0.curve = .nightOwl } }
                     }.fixedSize()

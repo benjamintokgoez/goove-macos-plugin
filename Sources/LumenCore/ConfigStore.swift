@@ -8,6 +8,7 @@ public struct ConfigStore: Sendable {
 
     public var configURL: URL { directory.appendingPathComponent("config.json") }
     public var stateURL: URL { directory.appendingPathComponent("state.json") }
+    public var looksURL: URL { directory.appendingPathComponent("looks.json") }
 
     public static func encoder() -> JSONEncoder {
         let e = JSONEncoder()
@@ -41,6 +42,16 @@ public struct ConfigStore: Sendable {
     public func loadDayState() -> Engine.DayState? {
         guard let data = try? Data(contentsOf: stateURL) else { return nil }
         return try? ConfigStore.decoder().decode(Engine.DayState.self, from: data)
+    }
+
+    public func loadLookMemory() -> LookMemory? {
+        guard let data = try? Data(contentsOf: looksURL) else { return nil }
+        return try? ConfigStore.decoder().decode(LookMemory.self, from: data)
+    }
+
+    public func save(lookMemory: LookMemory) {
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        if let data = try? ConfigStore.encoder().encode(lookMemory) { try? data.write(to: looksURL, options: .atomic) }
     }
 
     public func save(dayState: Engine.DayState) {

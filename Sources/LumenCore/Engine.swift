@@ -33,6 +33,8 @@ public enum DecisionSource: Equatable, Sendable {
     case paused
     case override(id: String)
     case rule(id: String)
+    /// No rule or override applies and a remembered look stands in for the daylight curve: see `KeepMode`.
+    case kept
     /// No rule or override applies and Lumen has only just started: see `StartupSettings`.
     case startup
     case base
@@ -50,6 +52,10 @@ public struct Decision: Sendable {
     public var reason: String
     public var activeRuleIDs: [String]
     public var expiredOverrides: [Override]
+    /// Clock start for `scene.motion`.
+    public var motionEpoch = Date(timeIntervalSinceReferenceDate: 0)
+    /// The highest active rule tied to something you are in the middle of (see `Condition.isForTheMoment`), if any.
+    public var takeoverRuleID: String?
 }
 
 // MARK: - Engine
@@ -76,6 +82,11 @@ public struct Engine {
     public private(set) var dayState: DayState
     public private(set) var overrides: [Override] = []
     public private(set) var pausedUntil: Date?
+    /// Remembered looks; persisted by the app.
+    public private(set) var memory: LookMemory
+    public private(set) var takeoverRuleID: String?
+    /// Pause suspends automation, not your own hand: a choice made while paused is still applied.
+    private var choseWhilePaused = false
     private var previousActive: Set<String>?
     private var lastSource: DecisionSource?
     private var lastRuleTransition: Fade?
@@ -83,15 +94,80 @@ public struct Engine {
     private var startedAt: Date?
     public var env: TimeEnv
 
-    public init(config: Config, env: TimeEnv? = nil, dayState: DayState = DayState()) {
+    public init(config: Config, env: TimeEnv? = nil, dayState: DayState = DayState(),
+                memory: LookMemory = LookMemory()) {
         self.config = config
         self.dayState = dayState
+        self.memory = memory
         self.env = env ?? TimeEnv(location: config.location)
     }
 
     public mutating func update(config: Config) {
+        let before = self.config.keepMode
+        let dayStartMoved = config.dayStartHour != self.config.dayStartHour
         self.config = config
         self.env.location = config.location
+        // moving the start of the day must not by itself throw away today's look
+        if dayStartMoved, let saved = memory.kept?.savedAt {
+            let day = dayKey(for: saved)
+            memory.kept?.dayKey = day
+        }
+        if config.keepMode != before { keepModeChanged(from: before) }
+    }
+
+    /// Flipping the switch must not change what the lamps show.
+    private mutating func keepModeChanged(from before: KeepMode) {
+        switch config.keepMode {
+        case .off:
+            // the remembered look carries on as an ordinary manual choice if it is what is showing right now
+            if lastSource == .kept, let k = memory.kept {
+                overrides.removeAll { $0.id == "manual" }
+                overrides.append(Override(id: "manual", name: k.name, scene: k.scene, createdAt: k.savedAt,
+                                          motionEpoch: k.motionEpoch))
+            }
+            memory.kept = nil
+        case .today, .always:
+            if before == .off {
+                if takeoverRuleID == nil, let o = overrides.last(where: { $0.id == "manual" && $0.rememberable }) {
+                    memory.kept = RememberedLook(name: o.name, scene: o.scene, savedAt: o.createdAt,
+                                                 dayKey: dayState.dayKey, motionEpoch: o.motionEpoch)
+                }
+            } else {
+                memory.kept?.dayKey = dayState.dayKey
+            }
+        }
+    }
+
+    // MARK: Remembered looks
+
+    /// A look was chosen by hand. It becomes the remembered look unless a call, Focus or app automation applies.
+    /// - Parameter facts: what the Mac is doing at this moment, in case it changed since the last evaluation.
+    public mutating func remember(_ scene: LumenScene, name: String, motionEpoch: Date?, at date: Date,
+                                  facts: Facts? = nil) {
+        let look = RememberedLook(name: name, scene: scene, savedAt: date, dayKey: dayKey(for: date),
+                                  motionEpoch: motionEpoch)
+        memory.last = look
+        let momentary = takeoverRuleID != nil || facts.map { f in
+            config.rules.contains { $0.enabled && $0.when.isForTheMoment && evaluate($0.when, f) }
+        } ?? false
+        if config.keepMode != .off, !momentary { memory.kept = look }
+    }
+
+    /// "Keep this look", even while an automation is in charge. Does nothing when `keepMode` is off.
+    public mutating func keep(_ scene: LumenScene, name: String, motionEpoch: Date?, at date: Date) {
+        guard config.keepMode != .off else { return }
+        let look = RememberedLook(name: name, scene: scene, savedAt: date, dayKey: dayKey(for: date),
+                                  motionEpoch: motionEpoch)
+        memory.last = look
+        memory.kept = look
+    }
+
+    public mutating func forgetKeptLook() { memory.kept = nil }
+
+    private mutating func currentKeptLook() -> RememberedLook? {
+        guard config.keepMode != .off, let k = memory.kept else { return nil }
+        if config.keepMode == .today, k.dayKey != dayState.dayKey { memory.kept = nil; return nil }
+        return k
     }
 
     // MARK: Start-up
@@ -114,13 +190,14 @@ public struct Engine {
 
     public mutating func addOverride(_ o: Override) {
         startedAt = nil
+        if pausedUntil != nil { choseWhilePaused = true }
         overrides.removeAll { $0.id == o.id }
         overrides.append(o)
     }
     public mutating func clearOverrides() { startedAt = nil; overrides.removeAll() }
     public mutating func clearOverride(id: String) { overrides.removeAll { $0.id == id } }
 
-    public mutating func pause(until date: Date?) { startedAt = nil; pausedUntil = date }
+    public mutating func pause(until date: Date?) { startedAt = nil; pausedUntil = date; choseWhilePaused = false }
     public mutating func resume() { pausedUntil = nil }
     public func isPaused(at now: Date) -> Bool { pausedUntil.map { now < $0 } ?? false }
 
@@ -157,17 +234,22 @@ public struct Engine {
 
         var daylight = config.curve.sample(at: now, env: env)
         let startup = startupWindow(at: now)
+        takeoverRuleID = ordered.first { $0.when.isForTheMoment }?.id
+        let kept = currentKeptLook()
+        let topOverride = overrides.max { $0.priority < $1.priority }
 
-        // 4. Pause
-        if isPaused(at: now) {
-            return finish(Decision(source: .paused, scene: nil, transition: .instant, winnerChanged: false,
-                                   daylight: daylight, reason: "Automation paused", activeRuleIDs: activeIDs,
-                                   expiredOverrides: expired))
-        } else if pausedUntil != nil { pausedUntil = nil }
+        // 4. Pause: automations wait, but a choice made during the pause still applies
+        let paused = isPaused(at: now)
+        if paused, !choseWhilePaused || topOverride == nil {
+            lastSource = .paused
+            return Decision(source: .paused, scene: nil, transition: .instant, winnerChanged: false,
+                            daylight: daylight, reason: "Automation paused", activeRuleIDs: activeIDs,
+                            expiredOverrides: expired, takeoverRuleID: takeoverRuleID)
+        } else if !paused, pausedUntil != nil { pausedUntil = nil }
 
         // 5. Winner: best override vs best rule by priority (override wins ties)
-        let topOverride = overrides.max { $0.priority < $1.priority }
-        let topRule = ordered.first
+        let topRule = paused ? nil : ordered.first
+        var motionEpoch = Date(timeIntervalSinceReferenceDate: 0)
 
         var source: DecisionSource = .base
         var scene: LumenScene = config.base
@@ -178,15 +260,23 @@ public struct Engine {
             source = .override(id: o.id)
             scene = o.scene
             transition = o.transition
+            motionEpoch = o.motionEpoch ?? o.createdAt
             reason = "\(o.name) (manual" + (o.expiresAt.map { ", until \(formatMinutes(env.minuteOfDay($0)))" } ?? "") + ")"
         } else if let r = topRule, let s = config.scene(r.sceneID) {
             source = .rule(id: r.id)
             scene = s
             transition = r.transition
             let since = runtime[r.id]?.activeSince
+            motionEpoch = since ?? motionEpoch
             reason = "\(r.name) — \(r.when.summary)" + (since.map { " (since \(formatMinutes(env.minuteOfDay($0))))" } ?? "")
+        } else if let kept {
+            source = .kept
+            scene = kept.scene
+            motionEpoch = kept.motionEpoch ?? kept.savedAt
+            reason = "Your look: \(kept.name)" + (config.keepMode == .today ? " (remembered for today)" : " (remembered)")
         } else if let (settings, end) = startup {
             source = .startup
+            motionEpoch = startedAt ?? motionEpoch
             scene = settings.sceneID.flatMap { config.scene($0) } ?? config.base
             daylight.brightness = max(daylight.brightness, settings.minimumBrightness)
             reason = "Start-up: \(scene.name)" + (end.map { " until \(formatMinutes(env.minuteOfDay($0)))" } ?? "")
@@ -194,19 +284,18 @@ public struct Engine {
 
         let changed = lastSource != nil && lastSource != source
         // When leaving a rule, use that rule's release transition.
-        if changed, source == .base || source == .startup, case .rule(let prevID)? = lastSource,
+        if changed, source == .base || source == .startup || source == .kept, case .rule(let prevID)? = lastSource,
            let prevRule = config.rules.first(where: { $0.id == prevID }) {
             transition = prevRule.releaseTransition ?? config.defaultReleaseTransition
         }
         let first = lastSource == nil
         lastSource = source
 
-        return finish(Decision(source: source, scene: scene, transition: transition,
-                               winnerChanged: changed || first, daylight: daylight, reason: reason,
-                               activeRuleIDs: activeIDs, expiredOverrides: expired))
+        return Decision(source: source, scene: scene, transition: transition,
+                        winnerChanged: changed || first, daylight: daylight, reason: reason,
+                        activeRuleIDs: activeIDs, expiredOverrides: expired,
+                        motionEpoch: motionEpoch, takeoverRuleID: takeoverRuleID)
     }
-
-    private func finish(_ d: Decision) -> Decision { d }
 
     // MARK: Rule logic
 

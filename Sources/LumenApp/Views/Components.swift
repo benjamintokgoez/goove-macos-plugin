@@ -90,6 +90,45 @@ struct LampGlow: View {
     }
 }
 
+extension KeepMode {
+    var title: String {
+        switch self {
+        case .off: return "Off"
+        case .today: return "Today"
+        case .always: return "Always"
+        }
+    }
+    var explanation: String {
+        switch self {
+        case .off: return "A look you pick lasts until an automation takes over."
+        case .today: return "Your look comes back after calls, breaks and restarts. A new day starts fresh."
+        case .always: return "Your look comes back after calls, breaks and restarts, until you choose Back to automatic."
+        }
+    }
+}
+
+extension Condition {
+    /// An SF Symbol that stands for what the automation waits for.
+    var symbol: String {
+        switch self {
+        case .camera: return "video.fill"
+        case .microphone: return "mic.fill"
+        case .focus: return "moon.circle.fill"
+        case .screenLocked: return "lock.fill"
+        case .systemAsleep: return "powersleep"
+        case .idle, .userPresent: return "figure.walk"
+        case .frontmostApp: return "macwindow"
+        case .sinceFirstActivityToday: return "sunrise.fill"
+        case .timeWindow: return "clock"
+        case .always: return "infinity"
+        case .not(let c): return c.symbol
+        case .all(let cs):
+            return (cs.first { $0.isForTheMoment } ?? cs.last)?.symbol ?? "bolt"
+        case .any(let cs): return cs.first?.symbol ?? "bolt"
+        }
+    }
+}
+
 struct SectionLabel: View {
     var text: String
     init(_ t: String) { text = t }

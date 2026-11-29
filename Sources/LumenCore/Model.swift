@@ -87,12 +87,15 @@ public struct LumenScene: Codable, Identifiable, Equatable, Sendable {
     public var symbol: String
     /// Later entries override earlier ones; `.all` first, per-lamp refinements after.
     public var entries: [SceneEntry]
+    /// nil = a still scene. Otherwise the entries give power and master brightness and `motion` does the rest.
+    public var motion: Motion?
 
-    public init(id: String, name: String, symbol: String = "lightbulb", entries: [SceneEntry]) {
+    public init(id: String, name: String, symbol: String = "lightbulb", entries: [SceneEntry], motion: Motion? = nil) {
         self.id = id
         self.name = name
         self.symbol = symbol
         self.entries = entries
+        self.motion = motion
     }
 
     public func setting(for lamp: LampID) -> LampSetting? {
@@ -241,13 +244,19 @@ public struct Override: Identifiable, Equatable, Sendable {
     /// Drop this override as soon as the set of active rules changes.
     public var clearOnContextChange: Bool
     public var endCue: EndCue
+    /// Clock start of a moving scene; nil = `createdAt`.
+    public var motionEpoch: Date?
+    /// false for previews and timers: they must never turn into the remembered look.
+    public var rememberable: Bool
 
     public init(id: String = UUID().uuidString, name: String, scene: LumenScene, priority: Int = 1000,
                 transition: Fade = Fade(seconds: 1.5), createdAt: Date,
-                expiresAt: Date? = nil, clearOnContextChange: Bool = true, endCue: EndCue = .none) {
+                expiresAt: Date? = nil, clearOnContextChange: Bool = true, endCue: EndCue = .none,
+                motionEpoch: Date? = nil, rememberable: Bool = true) {
         self.id = id; self.name = name; self.scene = scene; self.priority = priority
         self.transition = transition; self.createdAt = createdAt; self.expiresAt = expiresAt
-        self.clearOnContextChange = clearOnContextChange; self.endCue = endCue
+        self.clearOnContextChange = clearOnContextChange; self.endCue = endCue; self.motionEpoch = motionEpoch
+        self.rememberable = rememberable
     }
 }
 
@@ -318,21 +327,29 @@ public struct Config: Codable, Equatable, Sendable {
     public var defaultReleaseTransition: Fade
     /// nil = the defaults (config files from before this setting don't have the key). Read `startupSettings`.
     public var startup: StartupSettings?
+    /// "Remember my look". nil = the default, `.today`. Read `keepMode`.
+    public var keepLook: KeepMode?
 
     public var startupSettings: StartupSettings {
         get { startup ?? StartupSettings() }
         set { startup = newValue }
     }
 
+    public var keepMode: KeepMode {
+        get { keepLook ?? .today }
+        set { keepLook = newValue }
+    }
+
     public init(schemaVersion: Int = 1, lamps: [LampConfig] = [], scenes: [LumenScene], rules: [Rule],
                 curve: CircadianCurve = .standard,
                 base: LumenScene = LumenScene(id: "base", name: "Daylight", symbol: "sun.max", entries: [SceneEntry(.all, .daylight)]),
                 location: GeoLocation? = nil, dayStartHour: Int = 4, presenceIdleSeconds: Double = 600,
-                defaultReleaseTransition: Fade = Fade(seconds: 4), startup: StartupSettings? = nil) {
+                defaultReleaseTransition: Fade = Fade(seconds: 4), startup: StartupSettings? = nil,
+                keepLook: KeepMode? = nil) {
         self.schemaVersion = schemaVersion; self.lamps = lamps; self.scenes = scenes; self.rules = rules
         self.curve = curve; self.base = base; self.location = location; self.dayStartHour = dayStartHour
         self.presenceIdleSeconds = presenceIdleSeconds; self.defaultReleaseTransition = defaultReleaseTransition
-        self.startup = startup
+        self.startup = startup; self.keepLook = keepLook
     }
 
     public func scene(_ id: String) -> LumenScene? { scenes.first { $0.id == id } }

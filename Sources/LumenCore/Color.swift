@@ -51,6 +51,36 @@ public struct RGB: Codable, Equatable, Hashable, Sendable {
 
     public static let white = RGB(r: 1, g: 1, b: 1)
     public static let black = RGB(r: 0, g: 0, b: 0)
+
+    /// `hue` 0…1 around the wheel (0 = red), `saturation` and `value` 0…1.
+    public init(hue: Double, saturation: Double, value: Double = 1) {
+        let h = (hue - hue.rounded(.down)) * 6
+        let s = RGB.clamp(saturation), v = RGB.clamp(value)
+        let i = Int(h) % 6
+        let f = h - h.rounded(.down)
+        let p = v * (1 - s), q = v * (1 - s * f), t = v * (1 - s * (1 - f))
+        switch i {
+        case 0: self.init(r: v, g: t, b: p)
+        case 1: self.init(r: q, g: v, b: p)
+        case 2: self.init(r: p, g: v, b: t)
+        case 3: self.init(r: p, g: q, b: v)
+        case 4: self.init(r: t, g: p, b: v)
+        default: self.init(r: v, g: p, b: q)
+        }
+    }
+
+    public var hsv: (hue: Double, saturation: Double, value: Double) {
+        let high = max(r, g, b), low = min(r, g, b), range = high - low
+        var hue = 0.0
+        if range > 0 {
+            if high == r { hue = ((g - b) / range).truncatingRemainder(dividingBy: 6) }
+            else if high == g { hue = (b - r) / range + 2 }
+            else { hue = (r - g) / range + 4 }
+            hue /= 6
+            if hue < 0 { hue += 1 }
+        }
+        return (hue, high > 0 ? range / high : 0, high)
+    }
 }
 
 // MARK: - OKLab (perceptual interpolation)

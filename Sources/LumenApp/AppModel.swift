@@ -21,6 +21,11 @@ final class AppModel: ObservableObject {
     @Published private(set) var menuBarIcon: NSImage = MenuBarIcon.make(colors: [], paused: false, warning: false)
     @Published var message: String?
     @Published private(set) var launchAtLogin = false
+    /// Remembered looks (looks.json).
+    @Published private(set) var memory = LookMemory()
+
+    /// `LUMEN_DEMO=1`: pretend lamps and a throw-away config, to try things out without touching anything real.
+    let isDemo: Bool
 
     private let store: ConfigStore
     private var conductor: Conductor?
@@ -33,18 +38,38 @@ final class AppModel: ObservableObject {
     private var lastSavedDayState: Engine.DayState?
     private var configWatcher: DispatchSourceFileSystemObject?
     private var lastSelfWrite = Date.distantPast
+    private var savedMemory = LookMemory()
+    private var memorySave: Task<Void, Never>?
+    private var quitObserver: NSObjectProtocol?
+    private var iconKey = ""
+    private var demoWindow: NSWindow?
 
     init() {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        store = ConfigStore(directory: base.appendingPathComponent("Lumen", isDirectory: true))
-        launchAtLogin = SMAppService.mainApp.status == .enabled
+        let environment = ProcessInfo.processInfo.environment
+        isDemo = environment["LUMEN_DEMO"] == "1" || environment["LUMEN_SNAPSHOT"] != nil
+        let base = isDemo
+            ? URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("LumenDemo-\(ProcessInfo.processInfo.processIdentifier)")
+            : FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Lumen", isDirectory: true)
+        store = ConfigStore(directory: base)
+        launchAtLogin = !isDemo && SMAppService.mainApp.status == .enabled
+        // a change made just before quitting must not be lost to the save delay
+        quitObserver = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
+                                                              object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.flushMemory() }
+        }
         Task { await bootstrap() }
     }
 
     // MARK: Start-up
 
     private func bootstrap() async {
+        if isDemo {
+            await bootstrapDemo()
+            return
+        }
         do { config = try store.loadOrCreate() } catch { message = "Could not read config: \(error.localizedDescription)" }
+        memory = store.loadLookMemory() ?? LookMemory()
+        savedMemory = memory
 
         // Wi-Fi (LAN) is the default transport; lamps configured as `.bluetooth` are routed to the BLE driver.
         let wifi: LampDriver
@@ -64,7 +89,7 @@ final class AppModel: ObservableObject {
         router = r
         await syncRoutes(config)
 
-        let c = Conductor(config: config, driver: r, dayState: store.loadDayState() ?? .init())
+        let c = Conductor(config: config, driver: r, dayState: store.loadDayState() ?? .init(), memory: memory)
         conductor = c
         await c.beginStartup()
         let sig = SystemSignals(conductor: c)
@@ -87,10 +112,58 @@ final class AppModel: ObservableObject {
         Task { await c.run() }
     }
 
+    /// Pretend lamps. Signals (camera, lock …) are real, so you can watch an automation take over.
+    private func bootstrapDemo() async {
+        let lamps = [LampConfig(id: "DEMO:LEFT", name: "Left"), LampConfig(id: "DEMO:RIGHT", name: "Right")]
+        config = Defaults.starter(lamps: lamps)
+        try? store.save(config)
+        let c = Conductor(config: config, driver: DemoDriver())
+        conductor = c
+        await c.setObserver { [weak self] snap in
+            Task { @MainActor in self?.receive(snap) }
+        }
+        #if DEBUG
+        if let folder = ProcessInfo.processInfo.environment["LUMEN_SNAPSHOT"] {
+            // scripted run: no real signals, so only the script decides what happens
+            Task { await c.run() }
+            await DevSnapshots.run(model: self, conductor: c, into: URL(fileURLWithPath: folder))
+            return
+        }
+        #endif
+        let sig = SystemSignals(conductor: c)
+        sig.watchForQuit()
+        sig.start()
+        signals = sig
+        Task { await c.run() }
+        showDemoWindow()
+    }
+
+    private func showDemoWindow() {
+        let window = NSWindow(contentViewController: NSHostingController(rootView: StudioRoot().environmentObject(self)))
+        window.title = "Lumen Studio (demo)"
+        window.styleMask = [.titled, .closable, .resizable, .miniaturizable]
+        window.setContentSize(NSSize(width: 1080, height: 800))
+        window.center()
+        window.isReleasedWhenClosed = false
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        demoWindow = window
+    }
+
     private func receive(_ snap: Snapshot) {
         snapshot = snap
+        if snap.memory != memory {
+            memory = snap.memory
+            scheduleMemorySave()
+        }
         let colors = snap.lamps.compactMap { $0.shown?.displayRGB }
-        menuBarIcon = MenuBarIcon.make(colors: colors, paused: snap.paused, warning: snap.lamps.contains { !$0.online })
+        let warning = snap.lamps.contains { !$0.online }
+        // while a look moves, snapshots arrive several times a second: redraw the icon only for visible changes
+        let key = colors.map { "\($0.r8 / 12).\($0.g8 / 12).\($0.b8 / 12)" }.joined() + "\(snap.paused)\(warning)"
+        if key != iconKey {
+            iconKey = key
+            menuBarIcon = MenuBarIcon.make(colors: colors, paused: snap.paused, warning: warning)
+        }
         if Date().timeIntervalSince(lastDayStateSave) > 30, let c = conductor {
             lastDayStateSave = Date()
             Task { let ds = await c.dayState(); if ds != lastSavedDayState { lastSavedDayState = ds; store.save(dayState: ds) } }
@@ -139,6 +212,7 @@ final class AppModel: ObservableObject {
     }
 
     func scanBluetooth() async {
+        if isDemo { message = "Bluetooth is off in the demo."; return }
         bleScanning = true
         defer { bleScanning = false }
         do {
@@ -160,9 +234,79 @@ final class AppModel: ObservableObject {
 
     func identify(_ id: LampID? = nil) { Task { await conductor?.identify(id.map { [$0] }) } }
 
+    // MARK: Remembered looks
+
+    private func scheduleMemorySave() {
+        memorySave?.cancel()
+        memorySave = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            if !Task.isCancelled { self?.flushMemory() }
+        }
+    }
+
+    private func flushMemory() {
+        guard memory != savedMemory else { return }
+        savedMemory = memory
+        store.save(lookMemory: memory)
+    }
+
+    func setKeepMode(_ mode: KeepMode) { updateConfig { $0.keepMode = mode } }
+
+    func keepCurrentLook() {
+        // "keep" needs somewhere to keep it: switch remembering on first
+        let saved = config.keepMode == .off ? updateConfig { $0.keepMode = .today } : nil
+        Task { await saved?.value; await conductor?.keepCurrentLook() }
+    }
+
+    func restoreLastLook() { Task { await conductor?.restoreLastLook() } }
+    func backToAutomatic() { Task { await conductor?.backToAutomatic() } }
+
+    // MARK: Saved scenes
+
+    /// Add a look to your scenes, optionally as the scene an automation uses.
+    @discardableResult
+    func saveScene(_ look: StudioLook, name: String, symbol: String, useFor ruleID: String?) -> LumenScene {
+        let id = config.uniqueID(name)
+        let scene = look.scene(id: id, name: name, symbol: symbol, lamps: config.lamps)
+        updateConfig { c in
+            c.scenes.append(scene)
+            if let ruleID, let i = c.rules.firstIndex(where: { $0.id == ruleID }) {
+                c.rules[i].sceneID = id
+                c.rules[i].enabled = true
+            }
+        }
+        return scene
+    }
+
+    func replaceScene(_ id: String, with look: StudioLook) {
+        updateConfig { c in
+            guard let i = c.scenes.firstIndex(where: { $0.id == id }) else { return }
+            c.scenes[i] = look.scene(id: id, name: c.scenes[i].name, symbol: c.scenes[i].symbol, lamps: c.lamps)
+        }
+    }
+
+    func sceneIsInUse(_ id: String) -> Bool {
+        config.rules.contains { $0.sceneID == id } || config.startup?.sceneID == id
+    }
+
+    func deleteScene(_ id: String) {
+        guard !sceneIsInUse(id) else { return }
+        updateConfig { $0.scenes.removeAll { $0.id == id } }
+    }
+
     // MARK: Manual control
 
-    func activate(_ scene: LumenScene) { Task { await conductor?.activate(scene: scene) } }
+    /// Show a scene because you asked for it.
+    /// - Parameter remember: false for "try on lamps", which must not replace the remembered look.
+    func play(_ scene: LumenScene, name: String? = nil, fade: Double = 1.2, restartMotion: Bool = true,
+              remember: Bool = true) {
+        Task {
+            await conductor?.activate(scene: scene, name: name, transition: Fade(seconds: fade),
+                                      remember: remember, restartMotion: restartMotion)
+        }
+    }
+
+    func unpause() { Task { await conductor?.resume() } }
 
     func startTimer(scene sceneID: String, minutes: Double, name: String) {
         guard let s = config.scene(sceneID) else { return }
@@ -179,15 +323,16 @@ final class AppModel: ObservableObject {
 
     // MARK: Config editing
 
-    func updateConfig(_ mutate: (inout Config) -> Void) {
+    @discardableResult
+    func updateConfig(_ mutate: (inout Config) -> Void) -> Task<Void, Never>? {
         var c = config
         mutate(&c)
-        guard c != config else { return }
+        guard c != config else { return nil }
         config = c
         lastSelfWrite = Date()
         do { try store.save(c) } catch { message = "Could not save config: \(error.localizedDescription)" }
         let newConfig = c   // a `var` can't be captured by the concurrent Task below
-        Task {
+        return Task {
             await lan?.register(newConfig.lamps)
             await syncRoutes(newConfig)
             await conductor?.reload(config: newConfig)
@@ -242,6 +387,7 @@ final class AppModel: ObservableObject {
     // MARK: Misc
 
     func setLaunchAtLogin(_ on: Bool) {
+        if isDemo { message = "Launch at login can't be changed from the demo."; return }
         do {
             if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
         } catch { message = "Launch at login failed: \(error.localizedDescription)" }

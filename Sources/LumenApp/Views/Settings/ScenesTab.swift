@@ -1,3 +1,4 @@
+import AppKit
 import LumenCore
 import SwiftUI
 
@@ -60,6 +61,7 @@ struct ScenesTab: View {
 
 struct SceneEditor: View {
     @EnvironmentObject var model: AppModel
+    @Environment(\.openWindow) private var openWindow
     let sceneID: String
     @Binding var target: LampTarget
 
@@ -69,6 +71,18 @@ struct SceneEditor: View {
             Section {
                 TextField("Name", text: scene.name)
                 TextField("Symbol (SF Symbols name)", text: scene.symbol)
+                if let motion = scene.wrappedValue.motion {
+                    HStack {
+                        Label("Moving scene: \(motion.style.title), \(motion.speedLabel)", systemImage: "waveform.path")
+                        Spacer()
+                        Button("Edit in Studio") {
+                            openWindow(id: "studio")
+                            NSApp.activate(ignoringOtherApps: true)
+                        }
+                    }
+                    Text("The settings below choose power and brightness; the colours come from the motion.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             Section("Look") {
                 Picker("Applies to", selection: $target) {
@@ -96,8 +110,8 @@ struct SceneEditor: View {
             }
             Section {
                 HStack {
-                    Button("Try on lamps") { model.activate(scene.wrappedValue) }
-                    Button("Back to automatic") { model.clearOverrides() }
+                    Button("Try on lamps") { model.play(scene.wrappedValue, remember: false) }
+                    Button("Stop trying") { model.clearOverrides() }
                 }
             }
         }

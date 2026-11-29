@@ -71,14 +71,24 @@ enum Interp {
 
 struct Track {
     struct Segment { var to: LampState; var duration: Double; var easing: Easing }
+    let id = UUID()
     var from: LampState
     var segments: [Segment]
     var start: Date
+    /// Set for a moving look: fade from `from` into the motion (using the first segment), then stay on it.
+    var follow: MotionRun? = nil
 
     var finalTarget: LampState { segments.last?.to ?? from }
 
     func state(at now: Date) -> (state: LampState, done: Bool) {
         var elapsed = now.timeIntervalSince(start)
+        if let follow {
+            let target = follow.frame(at: now)
+            if let fade = segments.first, fade.duration > 0, elapsed < fade.duration {
+                return (Interp.state(from: from, to: target, fade.easing.apply(elapsed / fade.duration)), false)
+            }
+            return (target, follow.isFinished(at: now))
+        }
         var cursor = from
         for seg in segments {
             if seg.duration <= 0 { cursor = seg.to; continue }
@@ -101,10 +111,14 @@ public struct LampSnapshot: Sendable, Identifiable {
     public var target: LampState?
     public var online: Bool
     public var fading: Bool
+    /// The look's own setting for this lamp. Differs from `target` while a moving look runs: this is what sliders edit.
+    public var base: LampState?
 
     // explicit public init: the synthesized memberwise init of a public struct is internal
-    public init(id: LampID, name: String, shown: LampState?, target: LampState?, online: Bool, fading: Bool) {
+    public init(id: LampID, name: String, shown: LampState?, target: LampState?, online: Bool, fading: Bool,
+                base: LampState? = nil) {
         self.id = id; self.name = name; self.shown = shown; self.target = target; self.online = online; self.fading = fading
+        self.base = base
     }
 }
 
@@ -117,6 +131,15 @@ public struct Snapshot: Sendable {
     public var facts: Facts
     public var lamps: [LampSnapshot]
     public var overrideNames: [String]
+    /// The scene in charge (nil while paused).
+    public var scene: LumenScene? = nil
+    /// The motion that is playing, and its clock start.
+    public var motion: Motion? = nil
+    public var motionEpoch: Date? = nil
+    public var keepMode: KeepMode = .today
+    public var memory = LookMemory()
+    /// A call, Focus or app automation applies: choices made now don't replace the remembered look.
+    public var takeoverRuleID: String? = nil
 
     public init(reason: String, source: DecisionSource, activeRuleIDs: [String], daylight: CircadianSample,
                 paused: Bool, facts: Facts, lamps: [LampSnapshot], overrideNames: [String]) {
@@ -156,7 +179,16 @@ public actor Conductor {
     private var retryAfter: [LampID: Date] = [:]
     private var lastReconcile: Date = .distantPast
     private var lastDecision: Decision?
-    private var manualEntries: [LampTarget: LampSetting] = [:]
+    /// What the scene in charge asks of each lamp. Kept apart from `wanted`, which moves while a motion plays.
+    private struct Request {
+        var base: LampState
+        var run: MotionRun?
+    }
+    private var requested: [LampID: Request] = [:]
+    /// The fade of a change made by hand, used by the next retarget so sliders feel immediate.
+    private var manualFade: Fade?
+    private var needsFullFrame: Set<LampID> = []
+    private var flashGuard = FlashGuard()
     private var stepping = false
     private var rerun = false
     /// Set by `shutDown()` and never cleared: from then on nothing but "off" is sent to the lamps.
@@ -165,12 +197,13 @@ public actor Conductor {
 
     public init(config: Config, driver: LampDriver, time: TimeSource = SystemTimeSource(),
                 env: TimeEnv? = nil,
-                dayState: Engine.DayState = Engine.DayState(), tuning: Tuning = Tuning()) {
+                dayState: Engine.DayState = Engine.DayState(), tuning: Tuning = Tuning(),
+                memory: LookMemory = LookMemory()) {
         self.config = config
         self.driver = driver
         self.time = time
         self.tuning = tuning
-        self.engine = Engine(config: config, env: env, dayState: dayState)
+        self.engine = Engine(config: config, env: env, dayState: dayState, memory: memory)
         self.facts = Facts(now: time.now())
     }
 
@@ -179,6 +212,7 @@ public actor Conductor {
     public func setObserver(_ f: @escaping @Sendable (Snapshot) -> Void) { observer = f }
     public func dayState() -> Engine.DayState { engine.dayState }
     public func currentDecision() -> Decision? { lastDecision }
+    public func lookMemory() -> LookMemory { engine.memory }
 
     // MARK: Inputs
 
@@ -194,6 +228,11 @@ public actor Conductor {
     public func reload(config: Config) async {
         self.config = config
         engine.update(config: config)
+        // a removed lamp must leave nothing behind: a leftover track would stop drift correction for the others
+        let ids = Set(config.lamps.map(\.id))
+        requested = requested.filter { ids.contains($0.key) }
+        tracks = tracks.filter { ids.contains($0.key) }
+        needsFullFrame.formIntersection(ids)
         await step(now: time.now())
     }
 
@@ -204,43 +243,133 @@ public actor Conductor {
 
     // MARK: Manual control
 
+    /// Show a scene because the user asked for it.
+    /// - Parameters:
+    ///   - remember: false for previews and timers, which must not replace the remembered look.
+    ///   - restartMotion: false while editing a running motion, so it carries on from the same point.
     public func activate(scene: LumenScene, name: String? = nil, forSeconds: Double? = nil,
                          clearOnContextChange: Bool = true, endCue: EndCue = .none,
-                         transition: Fade = Fade(seconds: 1.5)) async {
+                         transition: Fade = Fade(seconds: 1.5),
+                         remember: Bool = true, restartMotion: Bool = true) async {
         let now = time.now()
-        manualEntries.removeAll()
+        let label = name ?? scene.name
+        let epoch = motionEpoch(for: scene.motion, restart: restartMotion, now: now)
         engine.clearOverrides()
-        engine.addOverride(Override(id: "manual", name: name ?? scene.name, scene: scene, transition: transition,
+        let rememberable = remember && forSeconds == nil
+        engine.addOverride(Override(id: "manual", name: label, scene: scene, transition: transition,
                                     createdAt: now, expiresAt: forSeconds.map { now.addingTimeInterval($0) },
-                                    clearOnContextChange: clearOnContextChange, endCue: endCue))
+                                    clearOnContextChange: clearOnContextChange, endCue: endCue, motionEpoch: epoch,
+                                    rememberable: rememberable))
+        if rememberable {
+            var current = facts   // a call may have started since the last evaluation
+            current.now = now
+            engine.remember(selfContained(scene, now: now), name: label,
+                            motionEpoch: scene.motion == nil ? nil : epoch, at: now, facts: current)
+        }
+        manualFade = transition
         await step(now: now)
     }
 
     /// Slider/colour changes from the UI. `lamp == nil` edits all lamps ("linked").
+    /// Brightness and power keep a moving look moving; choosing a colour makes it still.
     public func adjustManual(lamp: LampID?, power: PowerSetting? = nil, brightness: Double? = nil,
                              color: ColorSpec? = nil, clearOnContextChange: Bool = true) async {
+        var look = currentLook()
+        look.apply(power: power.flatMap { $0 == .keep ? nil : $0 == .on }, brightness: brightness, color: color,
+                   to: lamp.map { .lamp(id: $0) } ?? .all)
+        let scene = look.scene(id: "manual-adjust", name: "Manual", symbol: "slider.horizontal.3", lamps: config.lamps)
+        await activate(scene: scene, name: "Manual", clearOnContextChange: clearOnContextChange,
+                       transition: Fade(seconds: 0.25), restartMotion: false)
+    }
+
+    /// "Keep this look": remember what is chosen right now, even while an automation is in charge.
+    public func keepCurrentLook() async {
         let now = time.now()
-        if !engine.overrides.contains(where: { $0.id == "manual" && $0.scene.id == "manual-adjust" }) {
-            manualEntries.removeAll()
+        if let o = engine.overrides.last(where: { $0.id == "manual" && $0.expiresAt == nil }) {
+            engine.keep(selfContained(o.scene, now: now), name: o.name,
+                        motionEpoch: o.scene.motion == nil ? nil : o.motionEpoch, at: now)
+        } else {
+            let look = currentLook()
+            let name = lastDecision?.scene?.name ?? "My look"
+            engine.keep(look.scene(id: "studio-custom", name: name, symbol: "sparkles", lamps: config.lamps),
+                        name: name, motionEpoch: look.motion == nil ? nil : lastDecision?.motionEpoch, at: now)
         }
-        let target: LampTarget = lamp.map { .lamp(id: $0) } ?? .all
-        // seed from whatever is showing so unspecified fields stay put
-        var s = manualEntries[target] ?? LampSetting(power: .keep, brightness: .keep, color: .keep)
-        if let p = power { s.power = p } else if s.power == .keep, brightness != nil || color != nil { s.power = .on }
-        if let b = brightness { s.brightness = .fixed(value: b) }
-        if let c = color { s.color = .fixed(color: c) }
-        manualEntries[target] = s
-        if target == .all { manualEntries = manualEntries.filter { $0.key == .all } } // linked edit supersedes per-lamp
-        let entries = manualEntries.sorted { ($0.key == .all ? 0 : 1) < ($1.key == .all ? 0 : 1) }
-            .map { SceneEntry($0.key, $0.value) }
-        let scene = LumenScene(id: "manual-adjust", name: "Manual", symbol: "slider.horizontal.3", entries: entries)
-        engine.addOverride(Override(id: "manual", name: "Manual", scene: scene, transition: Fade(seconds: 0.25),
-                                    createdAt: now, expiresAt: nil, clearOnContextChange: clearOnContextChange))
         await step(now: now)
     }
 
+    /// Show the most recent hand-made look again.
+    public func restoreLastLook() async {
+        guard let last = engine.memory.last else { return }
+        await activate(scene: last.scene, name: last.name)
+    }
+
+    /// Drop manual choices *and* the remembered look: from here on automations and the daylight curve decide.
+    public func backToAutomatic() async {
+        engine.forgetKeptLook()
+        engine.resume()
+        engine.clearOverrides()
+        await step(now: time.now())
+    }
+
+    /// A lamp's setting as the controls should see it. Once a one-shot ramp is over, that is where it ended:
+    /// otherwise a finished wind down would swallow every later change.
+    private func setting(of request: Request, at now: Date) -> LampState {
+        guard let run = request.run, run.isFinished(at: now) else { return request.base }
+        return run.motion.resting(base: request.base, lampIndex: run.lampIndex,
+                                  elapsed: now.timeIntervalSince(run.epoch))
+    }
+
+    private func shownBase(_ lamp: LampID) -> LampState {
+        requested[lamp].map { setting(of: $0, at: time.now()) } ?? wanted[lamp] ?? sent[lamp] ?? .off
+    }
+
+    /// What the lamps are set to, as an editable look. A choice that may not have reached the lamps yet wins over
+    /// what they have, so quick successive edits don't undo each other.
+    private func currentLook() -> StudioLook {
+        let now = time.now()
+        var look = StudioLook()
+        for lamp in config.lamps { look.lamps[lamp.id] = shownBase(lamp.id) }
+        var epoch: Date?
+        if let o = engine.overrides.last(where: { $0.id == "manual" }) {
+            look = StudioLook(scene: o.scene, lamps: config.lamps, current: look.lamps,
+                              daylight: config.curve.sample(at: now, env: engine.env))
+            epoch = o.motionEpoch ?? o.createdAt
+        } else if let run = config.lamps.lazy.compactMap({ self.requested[$0.id]?.run }).first {
+            look.motion = run.motion
+            epoch = run.epoch
+        }
+        if let motion = look.motion, let epoch, motion.isFinished(elapsed: now.timeIntervalSince(epoch)) {
+            look.settle(lamps: config.lamps, elapsed: now.timeIntervalSince(epoch))
+        }
+        return look
+    }
+
+    /// A remembered look must not depend on whatever happened to show before it, so "keep" values and unmentioned
+    /// lamps are written out. Daylight-following values stay as they are.
+    private func selfContained(_ scene: LumenScene, now: Date) -> LumenScene {
+        let complete = config.lamps.allSatisfy { lamp in
+            guard let s = scene.setting(for: lamp.id) else { return false }
+            return s.power == .off || (s.power == .on && s.brightness != .keep && s.color != .keep)
+        }
+        if complete { return scene }
+        let daylight = config.curve.sample(at: now, env: engine.env)
+        var look = StudioLook(motion: scene.motion)
+        for lamp in config.lamps {
+            let current = shownBase(lamp.id)
+            look.lamps[lamp.id] = scene.resolve(for: lamp.id, current: current, daylight: daylight) ?? current
+        }
+        return look.scene(id: scene.id, name: scene.name, symbol: scene.symbol, lamps: config.lamps)
+    }
+
+    private func motionEpoch(for motion: Motion?, restart: Bool, now: Date) -> Date {
+        guard let motion, !restart,
+              let running = config.lamps.lazy.compactMap({ self.requested[$0.id]?.run }).first,
+              let continued = motion.epoch(continuing: running.motion, since: running.epoch, now: now)
+        else { return now }
+        return continued
+    }
+
     public func clearOverrides() async {
-        manualEntries.removeAll()
         engine.clearOverrides()
         await step(now: time.now())
     }
@@ -329,13 +458,19 @@ public actor Conductor {
         if stepping { rerun = true; return }
         stepping = true
         defer { stepping = false }
+        var now = now
+        var again = false
         repeat {
+            // A re-run happens later than the tick that queued it; the flash guard needs the real time.
+            if again { now = max(now, time.now()) }
+            again = true
             rerun = false
             facts.now = now
             let decision = engine.evaluate(facts)
             lastDecision = decision
             retarget(decision, now: now)
             for o in decision.expiredOverrides where o.endCue == .pulse { pulseAll(now: now) }
+            if decision.scene != nil { resumeMotion(now: now) }
             await emitFrames(now: now)
             await reconcileIfDue(now: now)
             publish()
@@ -345,20 +480,68 @@ public actor Conductor {
     // MARK: Targeting
 
     private func retarget(_ d: Decision, now: Date) {
-        guard let scene = d.scene else { return } // paused
+        defer { manualFade = nil }
+        guard let scene = d.scene else { // paused: lamps are left as they are, so a moving look stops
+            for lamp in config.lamps { stopMotion(lamp.id) }
+            return
+        }
         let caps = driver.capabilities
-        for lamp in config.lamps {
-            let current = wanted[lamp.id] ?? sent[lamp.id] ?? .off
-            guard let desired = scene.resolve(for: lamp.id, current: current, daylight: d.daylight) else { continue }
+        for (index, lamp) in config.lamps.enumerated() {
+            // "keep" means keep the setting, not whatever frame a motion happens to be on
+            let current = requested[lamp.id].map { setting(of: $0, at: now) } ?? wanted[lamp.id] ?? sent[lamp.id] ?? .off
+            var resolved = scene.resolve(for: lamp.id, current: current, daylight: d.daylight)
+            // a remembered look knows nothing about a lamp added later: that one follows the daylight look
+            if resolved == nil, d.source == .kept {
+                resolved = config.base.resolve(for: lamp.id, current: current, daylight: d.daylight)
+            }
+            guard let desired = resolved else {
+                stopMotion(lamp.id)
+                continue
+            }
+            // a transport without fades can't play a motion: it gets the still look
+            let motion = caps.supportsFades && desired.on ? scene.motion : nil
+            let run = motion.map { MotionRun(motion: $0, base: desired, lampIndex: index, epoch: d.motionEpoch) }
             let known = sent[lamp.id] != nil
-            let changedEnough = wanted[lamp.id].map { Conductor.differs(desired, $0) } ?? true
-            guard d.winnerChanged || changedEnough else { continue }
-            wanted[lamp.id] = desired
+            let changed: Bool
+            if let old = requested[lamp.id] {
+                // by hand every step counts; automatic drift waits until it is worth sending
+                let moved = manualFade != nil ? desired != old.base : Conductor.differs(desired, old.base)
+                let epochMoved = zip2(run, old.run).map { abs($0.epoch.timeIntervalSince($1.epoch)) > 0.5 } ?? false
+                changed = moved || run?.motion != old.run?.motion || epochMoved
+            } else {
+                changed = true
+            }
+            guard d.winnerChanged || changed else { continue }
+            requested[lamp.id] = Request(base: desired, run: run)
+            wanted[lamp.id] = run?.frame(at: now) ?? desired
             let from = tracks[lamp.id]?.state(at: now).state ?? sent[lamp.id] ?? desired
             var seconds = d.winnerChanged ? d.transition.seconds : tuning.driftSeconds
+            var easing = d.winnerChanged ? d.transition.easing : .linear
+            if let manualFade { seconds = manualFade.seconds; easing = manualFade.easing }
             if !caps.supportsFades || !known { seconds = 0 }
-            let easing = d.winnerChanged ? d.transition.easing : .linear
-            tracks[lamp.id] = Track(from: from, segments: [.init(to: desired, duration: seconds, easing: easing)], start: now)
+            tracks[lamp.id] = Track(from: from, segments: [.init(to: desired, duration: seconds, easing: easing)],
+                                    start: now, follow: run)
+        }
+    }
+
+    private func zip2<A, B>(_ a: A?, _ b: B?) -> (A, B)? {
+        guard let a, let b else { return nil }
+        return (a, b)
+    }
+
+    private func stopMotion(_ lamp: LampID) {
+        if tracks[lamp]?.follow != nil { tracks[lamp] = nil }
+        requested[lamp]?.run = nil
+    }
+
+    /// A blink or a re-sent frame replaces a lamp's track; put the motion back once that is over.
+    private func resumeMotion(now: Date) {
+        for lamp in config.lamps.map(\.id) {
+            guard tracks[lamp] == nil, let request = requested[lamp], let run = request.run,
+                  !run.isFinished(at: now) else { continue }
+            tracks[lamp] = Track(from: sent[lamp] ?? run.frame(at: now),
+                                 segments: [.init(to: request.base, duration: 0.6, easing: .easeInOut)],
+                                 start: now, follow: run)
         }
     }
 
@@ -383,9 +566,9 @@ public actor Conductor {
         var dim = peak; dim.brightness = max(1, peak.brightness * 0.15)
         var segs: [Track.Segment] = []
         if !from.on { segs.append(.init(to: LampState(on: true, brightness: 1, color: peak.color), duration: 0, easing: .linear)) }
-        for _ in 0..<cycles {
-            segs.append(.init(to: dim, duration: 0.3, easing: .easeInOut))
-            segs.append(.init(to: peak, duration: 0.3, easing: .easeInOut))
+        for _ in 0..<cycles { // half a second each way: no faster than `FlashGuard` allows
+            segs.append(.init(to: dim, duration: 0.5, easing: .easeInOut))
+            segs.append(.init(to: peak, duration: 0.5, easing: .easeInOut))
         }
         segs.append(.init(to: base, duration: 0.6, easing: .easeInOut))
         return Track(from: from, segments: segs, start: now)
@@ -405,25 +588,38 @@ public actor Conductor {
         for lamp in config.lamps.map(\.id) {
             if isShutDown { return }
             guard let track = tracks[lamp] else { continue }
-            if let r = retryAfter[lamp], now < r { continue }
-            let (state, done) = track.state(at: now)
-            if !done, let last = lastSendAt[lamp], now.timeIntervalSince(last) < max(caps.minimumCommandInterval, 0.05) { continue }
+            // The clock moves on while earlier lamps are being sent to: judge each frame by when it really goes out.
+            let sending = max(now, time.now())
+            if let r = retryAfter[lamp], sending < r, r.timeIntervalSince(sending) <= tuning.retryBackoff { continue }
+            let (state, done) = track.state(at: sending)
+            if let run = track.follow { wanted[lamp] = run.frame(at: sending) }
+            if !done, let last = lastSendAt[lamp] {
+                let age = sending.timeIntervalSince(last)   // negative: the clock was set back, don't wait for it
+                if age >= 0, age < max(caps.minimumCommandInterval, 0.05) { continue }
+            }
+            // Safety: the room must never flash. A held frame stays on its track and goes out a moment later.
+            if !flashGuard.permits(state, lamp: lamp, at: sending, pass: now) { continue }
 
-            let change = Conductor.diff(from: sent[lamp], to: state, final: done)
+            let change = Conductor.diff(from: needsFullFrame.contains(lamp) ? nil : sent[lamp], to: state, final: done)
             if !change.isEmpty {
                 do {
                     try await driver.apply(change, to: lamp)
-                    sent[lamp] = Conductor.merge(sent[lamp], change, state)
-                    lastSendAt[lamp] = now
+                    let arrived = max(sending, time.now())
+                    let result = Conductor.merge(sent[lamp], change, state)
+                    sent[lamp] = result
+                    flashGuard.record(result, lamp: lamp, at: arrived, pass: now)
+                    needsFullFrame.remove(lamp)
+                    lastSendAt[lamp] = sending
                     online[lamp] = true
                     retryAfter[lamp] = nil
                 } catch {
                     online[lamp] = false
-                    retryAfter[lamp] = now.addingTimeInterval(tuning.retryBackoff)
+                    retryAfter[lamp] = max(sending, time.now()).addingTimeInterval(tuning.retryBackoff)
                     continue // keep the track; retry later
                 }
             }
-            if done { tracks[lamp] = nil }
+            // only the track that was sent: a blink or a new target may have replaced it while we were sending
+            if done, tracks[lamp]?.id == track.id { tracks[lamp] = nil }
         }
     }
 
@@ -461,7 +657,17 @@ public actor Conductor {
     // MARK: Convergence
 
     private func reconcileIfDue(now: Date) async {
-        guard now.timeIntervalSince(lastReconcile) >= tuning.reconcileInterval, tracks.isEmpty else { return }
+        guard now.timeIntervalSince(lastReconcile) >= tuning.reconcileInterval else { return }
+        if !tracks.isEmpty {
+            // While something moves there is nothing stable to compare with. Send complete frames now and then
+            // instead, so a lost "power on" can't leave a lamp dark for as long as the motion runs.
+            let moving = tracks.filter { $0.value.follow != nil }.map(\.key)
+            if !moving.isEmpty {
+                needsFullFrame.formUnion(moving)
+                lastReconcile = now
+            }
+            return
+        }
         lastReconcile = now
         for lamp in config.lamps.map(\.id) {
             if isShutDown { return }
@@ -503,12 +709,23 @@ public actor Conductor {
         let d = lastDecision
         let lamps = config.lamps.map { l in
             LampSnapshot(id: l.id, name: l.name, shown: tracks[l.id]?.state(at: facts.now).state ?? sent[l.id],
-                         target: wanted[l.id], online: online[l.id] ?? false, fading: tracks[l.id] != nil)
+                         target: wanted[l.id], online: online[l.id] ?? false, fading: tracks[l.id] != nil,
+                         base: requested[l.id].map { setting(of: $0, at: facts.now) })
         }
-        observer(Snapshot(reason: d?.reason ?? "Starting…", source: d?.source ?? .base,
-                          activeRuleIDs: d?.activeRuleIDs ?? [], daylight: d?.daylight ?? .neutral,
-                          paused: engine.isPaused(at: facts.now), facts: facts, lamps: lamps,
-                          overrideNames: engine.overrides.map(\.name)))
+        var snapshot = Snapshot(reason: d?.reason ?? "Starting…", source: d?.source ?? .base,
+                                activeRuleIDs: d?.activeRuleIDs ?? [], daylight: d?.daylight ?? .neutral,
+                                paused: engine.isPaused(at: facts.now), facts: facts, lamps: lamps,
+                                overrideNames: engine.overrides.map(\.name))
+        snapshot.scene = d?.scene
+        // The scene's motion, also while its lamps are switched off. A finished one-shot is a still light.
+        if let d, let motion = d.scene?.motion, !motion.isFinished(elapsed: facts.now.timeIntervalSince(d.motionEpoch)) {
+            snapshot.motion = motion
+            snapshot.motionEpoch = d.motionEpoch
+        }
+        snapshot.keepMode = config.keepMode
+        snapshot.memory = engine.memory
+        snapshot.takeoverRuleID = engine.takeoverRuleID
+        observer(snapshot)
     }
 }
 

@@ -4,6 +4,7 @@ Menu-bar macOS app that drives two **Govee Floor Lamp 3 (LuminBlend+)** lamps fr
 cool blue-white to wake you up, bright neutral light when your camera turns on, warm and dim in the evening,
 different looks per Focus mode — all configurable, all explainable ("why is it like this?").
 
+* **Studio** (play with colours, whites and moving looks), remembered looks, flash safety: [`docs/STUDIO.md`](docs/STUDIO.md)
 * Product spec & UX: [`docs/SPEC.md`](docs/SPEC.md)
 * Architecture & testing: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 * Govee protocols, reliability, LuminBlend+: [`docs/GOVEE.md`](docs/GOVEE.md)
@@ -13,8 +14,9 @@ different looks per Focus mode — all configurable, all explainable ("why is it
 
 | Part | State |
 |---|---|
-| Engine: rules, priorities, daylight curve, sun times, scenes, overrides, pause, fades | ✅ built + 102 tests on Linux (Swift 6.1.3); 122 on macOS 27.2 (Swift 6.4.2) |
+| Engine: rules, priorities, daylight curve, sun times, scenes, overrides, pause, fades | ✅ 194 tests pass on macOS 27.2 (Swift 6.4.2), including the Studio engine; Linux (Swift 6.1.3) last ran an earlier 102 and has not been rerun since |
 | Govee LAN driver (discovery, control, status, rate gate, retry, drift correction) | ✅ tested over **real UDP sockets against a simulated lamp**, incl. 40 % packet loss |
+| Studio window, "Remember my look", moving looks, flash limit | 🟡 engine unit-tested; window checked with a scripted run against pretend lamps. On two real lamps (Wi-Fi) the owner reported that a still look, *Aurora*, the camera takeover and the restore after a restart worked; other moving styles are untried there ([`docs/STUDIO.md`](docs/STUDIO.md)) |
 | `lumenctl` (scan/status/set/eval/curve/check/init/demo) | ✅ builds; `eval`, `curve`, `check`, `init`, `demo` run here; `scan/status/set` need your lamps |
 | **Real lamps (two `H16B0`)** | 🟡 over Wi-Fi both are **discovered and report their state** (LAN Control on, same network as the Mac, not guest Wi-Fi). **Power on/off, brightness, RGB colour and white temperature work**, judged by the state they report back. Lookups are occasionally unreliable (see [`docs/GOVEE.md`](docs/GOVEE.md) §5). On launch the app set both lamps to the daylight look (confirmed by eye). Camera and other rule changes and fade smoothness are not yet verified. Over Bluetooth, see below |
 | macOS app (menu bar, settings, camera/mic/lock/idle/Focus signals, login item) | 🟡 **builds, launches and stays running** on macOS 27.2 (arm64). Menu-bar UI, settings, signals and login item are **not yet verified by use** |
@@ -25,7 +27,7 @@ different looks per Focus mode — all configurable, all explainable ("why is it
 
 ## Try it (any machine with Swift ≥ 5.9, no lamps needed)
 ```bash
-swift test                                   # 122 tests
+swift test                                   # 194 tests
 swift run lumenctl demo                      # a whole day, real UDP, simulated lamps
 swift run lumenctl eval --time 07:10 --first-activity 07:00          # who wins at 07:10?
 swift run lumenctl eval --time 14:00 --camera --focus Work           # call during Work focus

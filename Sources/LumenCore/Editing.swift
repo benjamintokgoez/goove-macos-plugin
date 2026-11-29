@@ -132,9 +132,19 @@ public extension Config {
         return Array(Set(out)).sorted()
     }
 
+    /// Put the starter scenes, automations and curve back. Scenes you added yourself stay.
+    mutating func restoreStarter() {
+        let starter = Defaults.starter()
+        let starterIDs = Set(starter.scenes.map(\.id))
+        scenes = starter.scenes + scenes.filter { !starterIDs.contains($0.id) }
+        rules = starter.rules
+        curve = starter.curve
+    }
+
     /// Next free id for a user-created scene/rule.
     func uniqueID(_ base: String) -> String {
-        let used = Set(scenes.map(\.id) + rules.map(\.id))
+        // starter scene ids stay reserved even if deleted, so restoring the starter set can't replace one of yours
+        let used = Set(scenes.map(\.id) + rules.map(\.id) + Defaults.starter().scenes.map(\.id))
         let slug = base.lowercased().map { $0.isLetter || $0.isNumber ? String($0) : "-" }.joined()
             .split(separator: "-").joined(separator: "-")
         var id = slug.isEmpty ? "item" : slug, n = 2

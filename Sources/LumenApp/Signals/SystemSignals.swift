@@ -37,7 +37,7 @@ final class SystemSignals: NSObject, @unchecked Sendable {
     }
 
     func start() {
-        state.frontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        noteFrontApp(&state)
         poll()
         timers.append(Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in self?.poll() })
 
@@ -49,7 +49,7 @@ final class SystemSignals: NSObject, @unchecked Sendable {
         observe(ws, NSWorkspace.sessionDidResignActiveNotification) { [weak self] in self?.mutate { $0.screenLocked = true } }   // fast user switching
         observe(ws, NSWorkspace.sessionDidBecomeActiveNotification) { [weak self] in self?.mutate { $0.screenLocked = false } }
         observe(ws, NSWorkspace.didActivateApplicationNotification) { [weak self] in
-            self?.mutate { $0.frontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
+            self?.mutate { self?.noteFrontApp(&$0) }
         }
         // Undocumented but long-stable lock/unlock broadcasts.
         // `.deliverImmediately`: by default distributed notifications can be held back while the app isn't frontmost.
@@ -66,6 +66,14 @@ final class SystemSignals: NSObject, @unchecked Sendable {
         DistributedNotificationCenter.default().removeObserver(self)
         signalSources.forEach { $0.cancel(); signal(Int32($0.handle), SIG_DFL) }
         timers = []; observers = []; signalSources = []
+    }
+
+    /// Opening the Studio or Settings brings Lumen to the front. An "app in front" automation must keep applying
+    /// then, or opening the Studio would end it, so Lumen itself is skipped.
+    private func noteFrontApp(_ state: inout State) {
+        guard let front = NSWorkspace.shared.frontmostApplication,
+              front.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+        state.frontmost = front.bundleIdentifier
     }
 
     @objc private func screenWasLocked(_ n: Notification) { mutate { $0.screenLocked = true } }

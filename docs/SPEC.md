@@ -66,14 +66,19 @@ Non-goals (v1): multi-room/multi-user, Govee music/video sync, HomeKit/Matter, i
   **once per day**, **max duration**, **linger** (keep active N seconds after condition ends — debounce).
 * **Override** – a manual choice or countdown timer. Outranks rules (default). Cleared when the set of
   active rules changes (“context change”), on timeout, or by the user.
-* **Pause** – automation suspended for N min / until tomorrow; lamps left as they are.
+* **Remembered look** – the last look you chose (optional: today / always). It sits under the rules, so an
+  automation takes over and the look comes back afterwards.
+* **Pause** – automation suspended for N min / until tomorrow; lamps left as they are unless you change them.
 
 ### 3.1 Resolution order
 
-1. Pause active → hold (no commands).
+1. Pause active → automations hold (no commands). A manual choice made *during* the pause still applies.
 2. Highest-priority among *overrides and active rules* (override default priority 1000 > any rule).
-3. Else, just after Lumen starts, the **start-up look** (§3.1.1).
-4. Else the **base layer** (daylight curve applied to all lamps).
+3. Else the **remembered look**, if "Remember my look" is on and it hasn't expired (STUDIO.md).
+4. Else, just after Lumen starts, the **start-up look** (§3.1.1).
+5. Else the **base layer** (daylight curve applied to all lamps).
+
+A scene may carry a **motion** (STUDIO.md, "Moving looks"); every frame sent to a lamp passes the flash limit.
 
 #### 3.1.1 Start-up look
 

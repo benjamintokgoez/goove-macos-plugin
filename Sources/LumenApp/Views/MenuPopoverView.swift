@@ -32,8 +32,10 @@ struct MenuPopoverView: View {
                     }
                 }
             }
+            studioButton
             scenes
             timers
+            remember
             signals
             Divider()
             HStack {
@@ -77,6 +79,7 @@ struct MenuPopoverView: View {
         switch s.source {
         case .rule(let id): return model.config.rules.first { $0.id == id }?.name ?? "Rule"
         case .override: return s.overrideNames.first ?? "Manual"
+        case .kept: return "Your look"
         case .startup: return "Start-up light"
         case .base: return "Daylight"
         case .paused: return "Automation paused"
@@ -105,13 +108,40 @@ struct MenuPopoverView: View {
         .frame(maxWidth: .infinity).padding(.vertical, 10)
     }
 
+    private var studioButton: some View {
+        Button {
+            openWindow(id: "studio")
+            NSApp.activate(ignoringOtherApps: true)
+        } label: {
+            Label("Open Studio: play with colours and scenes", systemImage: "wand.and.stars").frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+    }
+
+    private var remember: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            SectionLabel("Remember my look")
+            Picker("", selection: Binding(get: { model.config.keepMode }, set: { model.setKeepMode($0) })) {
+                ForEach(KeepMode.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .labelsHidden().pickerStyle(.segmented)
+            Text(model.config.keepMode.explanation).font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var somethingToUndo: Bool {
+        guard let s = model.snapshot else { return false }
+        return s.paused || !s.overrideNames.isEmpty || model.memory.kept != nil
+    }
+
     private var scenes: some View {
         VStack(alignment: .leading, spacing: 6) {
             SectionLabel("Scenes")
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(model.config.scenes) { s in
-                        Button { model.activate(s) } label: {
+                        Button { model.play(s) } label: {
                             Label(s.name, systemImage: s.symbol).font(.caption).lineLimit(1)
                                 .padding(.horizontal, 9).padding(.vertical, 5)
                                 .background(Capsule().fill(Color.primary.opacity(0.08)))
@@ -131,8 +161,9 @@ struct MenuPopoverView: View {
                 chip("Off 30 min", "moon.zzz") { model.startTimer(scene: "off", minutes: 30, name: "Off timer") }
                 chip("Pause 1 h", "pause.circle") { model.pause(minutes: 60) }
             }
-            if model.snapshot?.paused == true || !(model.snapshot?.overrideNames.isEmpty ?? true) {
-                Button("Back to automatic") { model.resume() }.font(.caption).buttonStyle(.link)
+            if somethingToUndo {
+                Button("Back to automatic") { model.backToAutomatic() }.font(.caption).buttonStyle(.link)
+                    .help("Forget manual and remembered looks; automations and the daylight curve decide again")
             }
         }
     }
@@ -180,8 +211,10 @@ struct LampCard: View {
     @State private var lastSend = Date.distantPast
 
     private var shown: LampState? { lamp.shown ?? lamp.target }
+    /// What the controls edit. While a look moves this stays put, so the sliders don't wander.
+    private var setting: LampState? { lamp.base ?? shown }
     private var kelvin: Double {
-        if case .kelvin(let k)? = shown?.color { return Double(k) }
+        if case .kelvin(let k)? = setting?.color { return Double(k) }
         return 4000
     }
 
@@ -192,15 +225,15 @@ struct LampCard: View {
                 Spacer()
                 Button { model.identify(lamp.id) } label: { Image(systemName: "scope") }
                     .buttonStyle(.plain).foregroundStyle(.secondary).help("Blink this lamp")
-                Toggle("", isOn: Binding(get: { shown?.on ?? false }, set: { model.adjust(lamp: linked ? nil : lamp.id, power: $0) }))
+                Toggle("", isOn: Binding(get: { setting?.on ?? false }, set: { model.adjust(lamp: linked ? nil : lamp.id, power: $0) }))
                     .toggleStyle(.switch).controlSize(.mini).labelsHidden()
             }
             LampGlow(state: shown, online: lamp.online, size: 36).frame(height: 62)
             Text(lamp.online ? (shown?.summary ?? "—") : "Offline").font(.caption).foregroundStyle(.secondary)
 
-            GradientSlider(value: Binding(get: { draftBrightness ?? shown?.brightness ?? 50 },
+            GradientSlider(value: Binding(get: { draftBrightness ?? setting?.brightness ?? 50 },
                                           set: { v in draftBrightness = v; send { model.adjust(lamp: linked ? nil : lamp.id, brightness: v) } }),
-                           range: 1...100, colors: [.black, shown?.swatch ?? .white],
+                           range: 1...100, colors: [.black, setting?.swatch ?? .white],
                            onEditingChanged: { editing in
                                if !editing {   // the throttle may have skipped the last value: send it once on release
                                    if let v = draftBrightness { model.adjust(lamp: linked ? nil : lamp.id, brightness: v) }

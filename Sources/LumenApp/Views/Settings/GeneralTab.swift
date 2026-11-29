@@ -58,7 +58,8 @@ struct GeneralTab: View {
                 ForEach(issues, id: \.self) { Label($0, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
                 HStack {
                     Button("Reveal config.json") { model.revealConfig() }
-                    Button("Restore starter automations") { model.updateConfig { c in let s = Defaults.starter(); c.scenes = s.scenes; c.rules = s.rules; c.curve = s.curve } }
+                    Button("Restore starter automations") { model.updateConfig { $0.restoreStarter() } }
+                        .help("Starter scenes, automations and daylight curve. Scenes you added are kept.")
                 }
                 Text("config.json is plain JSON; edit it in any editor and Lumen reloads it automatically.").font(.caption).foregroundStyle(.secondary)
             }
@@ -90,7 +91,7 @@ struct GeneralTab: View {
                         Text("\(Int(startup.minimumBrightness.rounded())) %").monospacedDigit().frame(width: 48)
                     }
                 }
-                Text("Active automations, such as a call or the wake-up boost, still take priority. The start-up look ends early if your Mac sleeps or you choose anything yourself (a scene, a slider, pause). Waking from sleep doesn’t bring it back.")
+                Text("Active automations, such as a call or the wake-up boost, still take priority. The start-up look ends early if your Mac sleeps or you choose anything yourself (a scene, a slider, pause). Waking from sleep doesn’t bring it back. If Lumen is remembering a look of yours (“Remember my look”), that comes back instead.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }

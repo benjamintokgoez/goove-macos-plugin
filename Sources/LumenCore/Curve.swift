@@ -84,6 +84,22 @@ public struct CircadianCurve: Codable, Equatable, Sendable {
         CurveKey(at: .at(23, 45), kelvin: 2000, brightness: 0),
     ])
 
+    /// The standard morning and day with much dimmer evenings, for a bedtime around 23:00. Research favours dim light
+    /// in the last three hours before bed; how much light your lamps really give has not been measured, so these
+    /// levels are a judgement. Evening keys use clock times only, so a late summer sunset can't brighten the evening.
+    public static let dimEvenings = CircadianCurve(keys: [
+        CurveKey(at: .at(6, 0), kelvin: 2000, brightness: 0),
+        CurveKey(at: .at(6, 30), kelvin: 6500, brightness: 70),
+        CurveKey(at: .at(9, 0), kelvin: 5600, brightness: 100),
+        CurveKey(at: .at(13, 0), kelvin: 5000, brightness: 100),
+        CurveKey(at: .at(17, 0), kelvin: 4000, brightness: 75),
+        CurveKey(at: .at(19, 0), kelvin: 3000, brightness: 40),
+        CurveKey(at: .at(20, 0), kelvin: 2700, brightness: 22),
+        CurveKey(at: .at(21, 30), kelvin: 2200, brightness: 12),
+        CurveKey(at: .at(23, 0), kelvin: 2000, brightness: 5),
+        CurveKey(at: .at(23, 30), kelvin: 2000, brightness: 0),
+    ])
+
     /// Early riser: day starts and winds down ~1.5 h earlier.
     public static let earlyBird = CircadianCurve(keys: [
         CurveKey(at: .at(4, 30), kelvin: 2000, brightness: 0),
