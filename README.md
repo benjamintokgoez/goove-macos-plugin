@@ -78,4 +78,5 @@ Resources/Info.plist  scripts/ (build-app.sh, lumenctl-ble.sh)  docs/
   HomeKit/Matter driver if the lamp supports it.
 
 ## License
-MIT — see [LICENSE](LICENSE).
+[PolyForm Noncommercial 1.0.0](LICENSE): source-available and free for noncommercial use. For commercial use that the
+license doesn't permit, you need separate permission from the copyright holder.
