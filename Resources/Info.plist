@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>Lumen</string>
+    <key>CFBundleDisplayName</key><string>Lumen</string>
+    <key>CFBundleIdentifier</key><string>dev.lumen.app</string>
+    <key>CFBundleExecutable</key><string>Lumen</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>LSMinimumSystemVersion</key><string>13.0</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <!-- menu-bar only: no Dock icon, no app menu -->
+    <key>LSUIElement</key><true/>
+    <!-- macOS shows this when the app first talks to the lamps on your LAN -->
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Lumen talks to your Govee lamps over your local network.</string>
+    <!-- Bluetooth LE control of the lamps (no Wi-Fi needed) -->
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>Lumen controls your Govee lamps over Bluetooth.</string>
+    <!-- Only used by the Focus fallback (Intents): tells the app *whether* a Focus is on -->
+    <key>NSFocusStatusUsageDescription</key>
+    <string>Lumen changes your lamps when a Focus turns on or off.</string>
+</dict>
+</plist>

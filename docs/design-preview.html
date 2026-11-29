@@ -1,0 +1,318 @@
+<title>Lumen Preview</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Inter:wght@400;500;600&display=swap">
+<style>
+/* Layout: controls + settings tabs on the left, a macOS menu-bar mock on the right; the room's colour comes from the lamps themselves. */
+:root {
+  --bg: #e9ebf0;
+  --fg: #15181e;
+  --muted: #596171;
+  --line: rgba(21, 24, 30, .13);
+  --panel: rgba(251, 252, 254, .9);
+  --chip: rgba(21, 24, 30, .07);
+  --accent: #0b6bff;
+  --good: #1c9a55;
+  --warn: #cf7a24;
+  --bar: rgba(250, 250, 252, .72);
+  --glow: 255, 214, 150;
+  --glow-a: 0.2;
+  --font-display: "Space Grotesk", system-ui, sans-serif;
+  --font-ui: -apple-system, "SF Pro Text", "Inter", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0c0e12; --fg: #e9ebf0; --muted: #9aa3b3; --line: rgba(255, 255, 255, .13);
+    --panel: rgba(33, 36, 44, .88); --chip: rgba(255, 255, 255, .09); --accent: #4d9bff;
+    --good: #46c27d; --warn: #e79a4a; --bar: rgba(30, 32, 38, .7); color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0c0e12; --fg: #e9ebf0; --muted: #9aa3b3; --line: rgba(255, 255, 255, .13);
+  --panel: rgba(33, 36, 44, .88); --chip: rgba(255, 255, 255, .09); --accent: #4d9bff;
+  --good: #46c27d; --warn: #e79a4a; --bar: rgba(30, 32, 38, .7); color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg); font-family: var(--font-ui); font-size: 14px; line-height: 1.45;
+  padding-block: 28px 48px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  min-height: 100vh; position: relative; overflow-x: hidden;
+}
+.room {
+  position: fixed; inset: 0; pointer-events: none; z-index: 0; transition: background .4s;
+  background:
+    radial-gradient(52% 46% at 82% 8%, rgba(var(--glow), var(--glow-a)), transparent 70%),
+    radial-gradient(40% 40% at 96% 40%, rgba(var(--glow), calc(var(--glow-a) * .6)), transparent 70%);
+}
+.wrap { position: relative; z-index: 1; max-width: 1080px; margin: 0 auto; }
+h1 { font: 600 28px/1.1 var(--font-display); margin: 0 0 6px; letter-spacing: -.01em; }
+.lede { color: var(--muted); margin: 0 0 24px; max-width: 60ch; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 372px; gap: 36px; align-items: start; }
+@media (max-width: 900px) { .layout { grid-template-columns: minmax(0, 1fr); } .mac { order: -1; } }
+
+/* ---------- controls ---------- */
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; backdrop-filter: blur(14px); }
+.controls { display: grid; gap: 14px; margin-bottom: 18px; }
+.row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.label { font: 600 11px/1 var(--font-ui); letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
+.clock { font: 500 30px/1 var(--font-display); font-variant-numeric: tabular-nums; min-width: 4.2ch; }
+input[type=range] { flex: 1; min-width: 160px; accent-color: var(--accent); height: 28px; }
+.pills { display: flex; gap: 8px; flex-wrap: wrap; }
+.pill { display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px; border-radius: 999px; background: var(--chip); border: 1px solid transparent; cursor: pointer; user-select: none; }
+.pill:has(input:checked) { background: color-mix(in srgb, var(--accent) 18%, transparent); border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+.pill input { accent-color: var(--accent); margin: 0; }
+select { font: inherit; color: var(--fg); background: var(--chip); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---------- tabs ---------- */
+.tabs { display: flex; gap: 4px; margin-bottom: 10px; }
+.tab { font: 600 13px var(--font-ui); padding: 8px 14px; border-radius: 9px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+.tab[aria-selected=true] { background: var(--chip); color: var(--fg); }
+.rules { display: grid; gap: 0; }
+.rule { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 11px 6px; border-top: 1px solid var(--line); }
+.rule:first-child { border-top: 0; }
+.rule .name { font-weight: 600; }
+.rule .why { color: var(--muted); font-size: 12.5px; }
+.rule.off { opacity: .45; }
+.rule.win { background: color-mix(in srgb, var(--accent) 10%, transparent); border-radius: 10px; }
+.sw { width: 34px; height: 20px; border-radius: 99px; background: var(--chip); position: relative; border: 1px solid var(--line); }
+.sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); }
+.sw.on { background: var(--good); border-color: transparent; }
+.sw.on::after { left: 16px; background: #fff; }
+.badge { font: 600 11px var(--font-ui); padding: 3px 8px; border-radius: 99px; background: var(--chip); color: var(--muted); white-space: nowrap; }
+.badge.win { background: var(--accent); color: #fff; }
+.badge.act { color: var(--good); background: color-mix(in srgb, var(--good) 16%, transparent); }
+.note { color: var(--muted); font-size: 12.5px; margin: 10px 4px 0; }
+svg text { fill: var(--muted); font: 10.5px var(--font-ui); }
+
+/* ---------- macOS mock ---------- */
+.mac { position: sticky; top: 16px; }
+.menubar { height: 26px; border-radius: 9px 9px 0 0; background: var(--bar); border: 1px solid var(--line); border-bottom: 0; backdrop-filter: blur(16px);
+  display: flex; align-items: center; justify-content: flex-end; gap: 14px; padding: 0 12px; font: 500 12px var(--font-ui); color: var(--fg); }
+.menubar .tray { display: flex; align-items: center; gap: 3px; padding: 2px 6px; border-radius: 6px; background: var(--chip); }
+.menubar .dot { width: 9px; height: 9px; border-radius: 50%; border: 1px solid var(--line); }
+.pop { width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 0 0 14px 14px; padding: 14px; backdrop-filter: blur(24px);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, .22); display: grid; gap: 12px; }
+.pop .head { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
+.pop .title { display: flex; align-items: center; gap: 7px; font-weight: 600; font-size: 14.5px; }
+.pop .title i { width: 8px; height: 8px; border-radius: 50%; background: var(--good); display: block; flex: none; }
+.pop .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+.lamps { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; position: relative; }
+.card { background: var(--chip); border-radius: 12px; padding: 10px; display: grid; gap: 7px; justify-items: stretch; transition: opacity .3s; }
+.card .nm { display: flex; justify-content: space-between; align-items: center; font-weight: 600; font-size: 13px; }
+.glowwrap { height: 64px; display: grid; place-items: center; position: relative; }
+.bulb { width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--line); transition: background .35s, box-shadow .35s; }
+.sum { text-align: center; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.track { height: 8px; border-radius: 99px; position: relative; border: 1px solid var(--line); }
+.thumb { position: absolute; top: 50%; width: 15px; height: 15px; margin: -7.5px 0 0 -7.5px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .4); transition: left .35s; }
+.link { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 24px; height: 24px; border-radius: 50%; background: var(--panel); border: 1px solid var(--line); display: grid; place-items: center; font-size: 11px; color: var(--muted); }
+.sec { font: 600 10px var(--font-ui); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { font: 500 12px var(--font-ui); padding: 5px 10px; border-radius: 99px; background: var(--chip); border: 1px solid transparent; color: var(--fg); cursor: pointer; }
+.chip.sel { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.chip.dis { cursor: default; color: var(--muted); }
+.sig { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; color: var(--muted); }
+.sig b { font-weight: 500; }
+.sig .on { color: var(--accent); }
+.foot { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--accent); border-top: 1px solid var(--line); padding-top: 9px; }
+.sw-auto { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<div class="room" id="room" aria-hidden="true"></div>
+<div class="wrap">
+  <h1>Lumen</h1>
+  <p class="lede">Design preview of the menu-bar app for two Govee lamps. Move the clock, switch the camera, lock the screen or pick a Focus: the popover, the menu-bar icon and the room light respond using the same priority rules as the app.</p>
+
+  <div class="layout">
+    <div>
+      <section class="panel controls" aria-label="Simulated Mac">
+        <div class="row">
+          <span class="clock" id="clock">07:10</span>
+          <input id="time" type="range" min="0" max="1435" step="5" value="430" aria-label="Time of day">
+        </div>
+        <div class="row">
+          <div class="pills">
+            <label class="pill"><input id="camera" type="checkbox"> Camera on</label>
+            <label class="pill"><input id="locked" type="checkbox"> Screen locked</label>
+          </div>
+          <label class="row" style="gap:8px"><span class="label">Focus</span>
+            <select id="focus"><option>None</option><option>Work</option><option>Sleep</option></select></label>
+          <label class="row" style="gap:8px"><span class="label">You sat down at</span>
+            <select id="first"><option value="360">06:00</option><option value="420" selected>07:00</option><option value="540">09:00</option><option value="720">12:00</option></select></label>
+        </div>
+      </section>
+
+      <div class="tabs" role="tablist">
+        <button class="tab" role="tab" id="tab-auto" aria-selected="true" aria-controls="p-auto">Automations</button>
+        <button class="tab" role="tab" id="tab-day" aria-selected="false" aria-controls="p-day">Daylight</button>
+      </div>
+      <section class="panel" id="p-auto" role="tabpanel" aria-labelledby="tab-auto">
+        <div class="rules" id="rules"></div>
+        <p class="note">Top wins. With no rule active the lamps follow the Daylight curve. Drag to reorder in the app; order is priority.</p>
+      </section>
+      <section class="panel" id="p-day" role="tabpanel" aria-labelledby="tab-day" hidden>
+        <svg id="curve" viewBox="0 0 720 230" width="100%" role="img" aria-label="Daylight curve over 24 hours"></svg>
+        <p class="note">Colour strip is the lamp's Kelvin through the day, the line is brightness. Two “off” keyframes keep the night dark; the dashed line is now.</p>
+      </section>
+    </div>
+
+    <div class="mac" aria-label="Menu bar popover">
+      <div class="menubar"><span class="tray" title="Lumen"><span class="dot" id="ic1"></span><span class="dot" id="ic2"></span></span><span id="mclock">07:10</span></div>
+      <div class="pop">
+        <div class="head">
+          <div><div class="title"><i id="stdot"></i><span id="headline">Daylight</span></div><div class="sub" id="subline"></div></div>
+          <div class="sw-auto">Auto <span class="sw on"></span></div>
+        </div>
+        <div class="lamps">
+          <div class="card" id="cardL"></div>
+          <div class="card" id="cardR"></div>
+          <div class="link" aria-hidden="true">⛓</div>
+        </div>
+        <div><div class="sec">Scenes</div><div class="chips" id="scenes"></div></div>
+        <div><div class="sec">Timers</div><div class="chips"><span class="chip dis">Focus 25 min</span><span class="chip dis">Off 30 min</span><span class="chip dis">Pause 1 h</span></div></div>
+        <div><div class="sec">Right now</div><div class="sig" id="sig"></div></div>
+        <div class="foot"><span>Settings…</span><span>Quit</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var $ = function (s) { return document.querySelector(s); };
+
+  // ---- colour helpers (same black-body approximation the app uses) ----
+  function kelvinRGB(k) {
+    var t = Math.min(40000, Math.max(1000, k)) / 100, r, g, b;
+    if (t <= 66) { r = 255; g = 99.4708025861 * Math.log(t) - 161.1195681661; }
+    else { r = 329.698727446 * Math.pow(t - 60, -0.1332047592); g = 288.1221695283 * Math.pow(t - 60, -0.0755148492); }
+    if (t >= 66) b = 255; else if (t <= 19) b = 0; else b = 138.5177312231 * Math.log(t - 10) - 305.0447927307;
+    var c = function (v) { return Math.round(Math.min(255, Math.max(0, v))); };
+    return [c(r), c(g), c(b)];
+  }
+  var KGRAD = (function () { var s = []; for (var k = 2000; k <= 9000; k += 500) s.push('rgb(' + kelvinRGB(k).join(',') + ')'); return 'linear-gradient(90deg,' + s.join(',') + ')'; })();
+  function hm(m) { m = ((Math.round(m) % 1440) + 1440) % 1440; return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); }
+
+  // ---- daylight curve: keyframes [minute, kelvin, brightness]; sunset fallback 18:00 ----
+  var SUNRISE = 390, SUNSET = 1080;
+  var KEYS = [[360, 2000, 0], [390, 6500, 70], [540, 5600, 100], [780, 5000, 100], [SUNSET - 60, 4000, 85], [1200, 3000, 60], [1290, 2400, 35], [1380, 2000, 15], [1425, 2000, 0]];
+  function smooth(x) { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); }
+  function sample(m) {
+    var prev = null, next = null, i;
+    for (i = 0; i < KEYS.length; i++) if (KEYS[i][0] <= m) prev = KEYS[i];
+    var pm, nm;
+    if (prev) { pm = prev[0]; var idx = KEYS.indexOf(prev); next = KEYS[idx + 1] || KEYS[0]; nm = KEYS[idx + 1] ? next[0] : next[0] + 1440; }
+    else { prev = KEYS[KEYS.length - 1]; pm = prev[0] - 1440; next = KEYS[0]; nm = next[0]; }
+    var t = smooth((m - pm) / Math.max(1e-4, nm - pm));
+    var mired = function (k) { return 1e6 / k; };
+    var k = 1e6 / (mired(prev[1]) + (mired(next[1]) - mired(prev[1])) * t);
+    return { k: k, b: prev[2] + (next[2] - prev[2]) * t };
+  }
+
+  // ---- rules (starter config, Work/Sleep mapped) ----
+  var SCENES = {
+    wake:  { name: 'Wake-up', k: 6800, b: 100 }, call: { name: 'Call', k: 5000, b: 90 }, work: { name: 'Work', k: 5000, b: 70 },
+    relax: { name: 'Relax', k: 2700, b: 40 }, night: { name: 'Night', k: 2000, b: 8 }, off: { name: 'Off', off: true }, away: { name: 'Away', k: 2700, b: 10 }
+  };
+  var RULES = [
+    { id: 'call', name: 'On a call', pri: 90, scene: 'call', text: 'camera is in use', test: function (s) { return s.camera; } },
+    { id: 'sleep', name: 'Sleep Focus', pri: 70, scene: 'night', text: 'Focus is Sleep', test: function (s) { return s.focus === 'Sleep'; } },
+    { id: 'away', name: 'Away from desk', pri: 68, scene: 'away', text: 'screen is locked', test: function (s) { return s.locked; } },
+    { id: 'work', name: 'Work Focus', pri: 65, scene: 'work', text: 'Focus is Work', test: function (s) { return s.focus === 'Work'; } },
+    { id: 'wake', name: 'Wake-up boost', pri: 60, scene: 'wake', text: 'between 05:00 and 11:00 and within 45 min of first activity', test: function (s) { return s.t >= 300 && s.t < 660 && s.t >= s.first && s.t < s.first + 45; } }
+  ];
+
+  var st = { t: 430, camera: false, locked: false, focus: 'None', first: 420, override: null, lastKey: '' };
+
+  function evaluate() {
+    var active = RULES.filter(function (r) { return r.test(st); });
+    var key = active.map(function (r) { return r.id; }).join(',');
+    if (key !== st.lastKey) { st.override = null; st.lastKey = key; } // a manual choice lasts until the context changes
+    var day = sample(st.t), out = { active: active, day: day };
+    if (st.override) { var o = SCENES[st.override]; out.win = 'manual'; out.title = o.name + ' (manual)'; out.why = 'stays until something changes: a call, a Focus, the lock'; out.look = o; return out; }
+    if (active.length) { var r = active[0]; out.win = r.id; out.title = r.name; out.why = r.text; out.look = SCENES[r.scene]; return out; }
+    out.win = 'base'; out.title = 'Daylight';
+    out.why = Math.round(day.k) + ' K · ' + Math.round(day.b) + '% by the daylight curve';
+    out.look = day.b < 0.5 ? { off: true } : { k: day.k, b: day.b };
+    return out;
+  }
+
+  // ---- rendering ----
+  function card(el, name, look) {
+    var on = !look.off, k = look.k || 2700, b = look.b || 0;
+    var rgb = kelvinRGB(k), a = on ? (0.25 + 0.75 * b / 100) : 0;
+    el.innerHTML =
+      '<div class="nm"><span>' + name + '</span><span class="sw ' + (on ? 'on' : '') + '"></span></div>' +
+      '<div class="glowwrap"><div class="bulb" style="background:' + (on ? 'rgb(' + rgb.join(',') + ')' : 'var(--chip)') + ';opacity:' + (on ? (0.45 + 0.55 * b / 100) : 1) +
+      ';box-shadow:' + (on ? '0 0 ' + Math.round(14 + b / 2.5) + 'px ' + Math.round(b / 12) + 'px rgba(' + rgb.join(',') + ',' + a.toFixed(2) + ')' : 'none') + '"></div></div>' +
+      '<div class="sum">' + (on ? Math.round(b) + '% · ' + Math.round(k / 10) * 10 + ' K' : 'Off') + '</div>' +
+      '<div class="track" style="background:linear-gradient(90deg,#000,rgb(' + rgb.join(',') + '))"><span class="thumb" style="left:' + (on ? (b - 1) / 99 * 100 : 0) + '%"></span></div>' +
+      '<div class="track" style="background:' + KGRAD + '"><span class="thumb" style="left:' + ((Math.min(9000, Math.max(2000, k)) - 2000) / 7000 * 100) + '%"></span></div>';
+  }
+
+  function render() {
+    var e = evaluate(), look = e.look, on = !look.off;
+    $('#clock').textContent = hm(st.t); $('#mclock').textContent = hm(st.t);
+    $('#headline').textContent = e.title; $('#subline').textContent = e.why;
+    card($('#cardL'), 'Left', look); card($('#cardR'), 'Right', look);
+    var rgb = on ? kelvinRGB(look.k) : [120, 120, 120], f = on ? 0.25 + 0.75 * look.b / 100 : 0.12;
+    ['#ic1', '#ic2'].forEach(function (id) { $(id).style.background = 'rgb(' + rgb.map(function (v) { return Math.round(v * f); }).join(',') + ')'; });
+    var root = document.documentElement.style;
+    root.setProperty('--glow', on ? rgb.join(',') : '120,130,150');
+    root.setProperty('--glow-a', on ? (0.04 + 0.30 * look.b / 100).toFixed(3) : '0.03');
+
+    $('#scenes').innerHTML = Object.keys(SCENES).map(function (id) {
+      return '<button class="chip' + (st.override === id ? ' sel' : '') + '" data-scene="' + id + '">' + SCENES[id].name + '</button>';
+    }).join('');
+    $('#sig').innerHTML =
+      '<span><b class="' + (st.camera ? 'on' : '') + '">● Camera ' + (st.camera ? 'on' : 'off') + '</b></span>' +
+      '<span><b class="' + (st.focus !== 'None' ? 'on' : '') + '">☾ ' + (st.focus === 'None' ? 'No Focus' : st.focus) + '</b></span>' +
+      '<span><b class="' + (st.locked ? 'on' : '') + '">' + (st.locked ? '🔒 Locked' : '🔓 Unlocked') + '</b></span>' +
+      '<span><b>☀ sunset ' + hm(SUNSET) + '</b></span>';
+
+    $('#rules').innerHTML = RULES.map(function (r) {
+      var act = e.active.indexOf(r) >= 0, win = e.win === r.id;
+      return '<div class="rule' + (win ? ' win' : '') + '"><span class="sw on"></span><div><div class="name">' + r.name + '</div><div class="why">When ' + r.text + ' → ' + SCENES[r.scene].name + '</div></div>' +
+        (win ? '<span class="badge win">winning</span>' : act ? '<span class="badge act">active</span>' : '<span class="badge">' + r.pri + '</span>') + '</div>';
+    }).join('') +
+      '<div class="rule' + (e.win === 'base' ? ' win' : '') + '"><span class="sw on"></span><div><div class="name">Daylight curve</div><div class="why">Base layer when nothing else applies</div></div>' +
+      (e.win === 'base' ? '<span class="badge win">winning</span>' : '<span class="badge">base</span>') + '</div>';
+    drawCurve();
+  }
+
+  function drawCurve() {
+    var W = 720, H = 230, stripH = 28, top = 40, plotH = 150, n = 144, w = W / n, s = '', pts = [], i;
+    for (i = 0; i < n; i++) { var p = sample(i * 10); s += '<rect x="' + (i * w).toFixed(1) + '" y="0" width="' + (w + 0.6).toFixed(1) + '" height="' + stripH + '" fill="' + (p.b < 0.5 ? 'rgb(22,24,29)' : 'rgb(' + kelvinRGB(p.k).join(',') + ')') + '"/>'; }
+    for (i = 0; i <= n; i++) { var q = sample((i * 10) % 1440); pts.push((i * w).toFixed(1) + ',' + (top + plotH * (1 - q.b / 100)).toFixed(1)); }
+    for (var h = 0; h <= 24; h += 3) {
+      var x = W * h / 24;
+      s += '<line x1="' + x + '" x2="' + x + '" y1="' + top + '" y2="' + (top + plotH) + '" stroke="var(--line)"/><text x="' + Math.min(Math.max(x, 8), W - 8) + '" y="' + (H - 12) + '" text-anchor="middle">' + String(h % 24).padStart(2, '0') + '</text>';
+    }
+    [0, 50, 100].forEach(function (v) { s += '<text x="2" y="' + (top + plotH * (1 - v / 100) - 3) + '">' + v + '%</text>'; });
+    s += '<polyline points="' + pts.join(' ') + '" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linejoin="round"/>';
+    KEYS.forEach(function (k) { s += '<circle cx="' + (W * k[0] / 1440).toFixed(1) + '" cy="' + (top + plotH * (1 - k[2] / 100)).toFixed(1) + '" r="3.6" fill="var(--bg)" stroke="var(--accent)" stroke-width="1.6"/>'; });
+    [[SUNRISE, 'sunrise'], [SUNSET, 'sunset']].forEach(function (m) { var x = W * m[0] / 1440; s += '<text x="' + x + '" y="' + (stripH + 14) + '" text-anchor="middle">' + m[1] + ' ' + hm(m[0]) + '</text>'; });
+    var nx = W * st.t / 1440, cur = sample(st.t);
+    s += '<line x1="' + nx + '" x2="' + nx + '" y1="0" y2="' + (top + plotH) + '" stroke="var(--fg)" stroke-width="1.5" stroke-dasharray="4 3"/>';
+    s += '<text x="' + Math.min(Math.max(nx, 60), W - 60) + '" y="' + (H - 0) + '" text-anchor="middle" style="fill:var(--fg)">now ' + hm(st.t) + ' · ' + Math.round(cur.k) + ' K · ' + Math.round(cur.b) + '%</text>';
+    $('#curve').innerHTML = s;
+  }
+
+  // ---- events ----
+  $('#time').addEventListener('input', function (e) { st.t = +e.target.value; render(); });
+  $('#camera').addEventListener('change', function (e) { st.camera = e.target.checked; render(); });
+  $('#locked').addEventListener('change', function (e) { st.locked = e.target.checked; render(); });
+  $('#focus').addEventListener('change', function (e) { st.focus = e.target.value; render(); });
+  $('#first').addEventListener('change', function (e) { st.first = +e.target.value; render(); });
+  $('#scenes').addEventListener('click', function (e) { var b = e.target.closest('[data-scene]'); if (b) { st.override = b.dataset.scene; render(); } });
+  function tab(which) {
+    var a = which === 'auto';
+    $('#tab-auto').setAttribute('aria-selected', a); $('#tab-day').setAttribute('aria-selected', !a);
+    $('#p-auto').hidden = !a; $('#p-day').hidden = a;
+  }
+  $('#tab-auto').addEventListener('click', function () { tab('auto'); });
+  $('#tab-day').addEventListener('click', function () { tab('day'); });
+  render();
+})();
+</script>
