@@ -47,6 +47,7 @@ public enum Defaults {
                  transition: Fade(seconds: 3), releaseTransition: Fade(seconds: 2)),
         ]
 
-        return Config(lamps: lamps, scenes: scenes, rules: rules, curve: .standard, location: location)
+        return Config(lamps: lamps, scenes: scenes, rules: rules, curve: .standard, location: location,
+                      startup: StartupSettings())
     }
 }

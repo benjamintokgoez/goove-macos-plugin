@@ -13,7 +13,7 @@ different looks per Focus mode — all configurable, all explainable ("why is it
 
 | Part | State |
 |---|---|
-| Engine: rules, priorities, daylight curve, sun times, scenes, overrides, pause, fades | ✅ built + 102 tests on Linux (Swift 6.1.3); 107 on macOS 27.2 (Swift 6.4.2) |
+| Engine: rules, priorities, daylight curve, sun times, scenes, overrides, pause, fades | ✅ built + 102 tests on Linux (Swift 6.1.3); 122 on macOS 27.2 (Swift 6.4.2) |
 | Govee LAN driver (discovery, control, status, rate gate, retry, drift correction) | ✅ tested over **real UDP sockets against a simulated lamp**, incl. 40 % packet loss |
 | `lumenctl` (scan/status/set/eval/curve/check/init/demo) | ✅ builds; `eval`, `curve`, `check`, `init`, `demo` run here; `scan/status/set` need your lamps |
 | **Real lamps (two `H16B0`)** | 🟡 over Wi-Fi both are **discovered and report their state** (LAN Control on, same network as the Mac, not guest Wi-Fi). **Power on/off, brightness, RGB colour and white temperature work**, judged by the state they report back. Lookups are occasionally unreliable (see [`docs/GOVEE.md`](docs/GOVEE.md) §5). On launch the app set both lamps to the daylight look (confirmed by eye). Camera and other rule changes and fade smoothness are not yet verified. Over Bluetooth, see below |
@@ -25,7 +25,7 @@ different looks per Focus mode — all configurable, all explainable ("why is it
 
 ## Try it (any machine with Swift ≥ 5.9, no lamps needed)
 ```bash
-swift test                                   # 107 tests
+swift test                                   # 122 tests
 swift run lumenctl demo                      # a whole day, real UDP, simulated lamps
 swift run lumenctl eval --time 07:10 --first-activity 07:00          # who wins at 07:10?
 swift run lumenctl eval --time 14:00 --camera --focus Work           # call during Work focus
@@ -44,8 +44,19 @@ swift run lumenctl set <device-id> --on --brightness 40 --kelvin 3000
 ./scripts/build-app.sh && open build/Lumen.app      # menu-bar app (ad-hoc signed)
 ```
 Use the script for every `ble` command: macOS can kill a bare `swift run lumenctl ble …` for lacking a Bluetooth permission.
-Quitting Lumen, including when you shut down, restart or log out, switches the lamps off. They follow your rules again the
-next time Lumen starts (turn on *Launch at login* in Settings → General to make that automatic).
+Quitting Lumen, including when you shut down, restart or log out, switches the lamps off.
+
+**Lights on when your Mac starts:** turn on *Launch at login* in Settings → General → *When your Mac starts*. Whenever Lumen
+starts it lights the lamps for an hour, at least 30 % bright even at night, then follows your automations as usual. In the
+same place you can switch this off or change the look (daylight or any of your scenes), the duration and the minimum
+brightness. Active automations take priority. Choosing anything yourself or putting the Mac to sleep ends the start-up
+look, so waking up doesn't bring it back. In `config.json` (these are the defaults; `minutes: 0` means no time limit, and
+an optional `"sceneID": "relax"` picks a scene):
+
+```json
+"startup": { "turnOn": true, "minutes": 60, "minimumBrightness": 30 }
+```
+
 First launch: allow **Local Network**; the app auto-adds the lamps it finds (rename them in Settings → Lamps).
 Optional: Full Disk Access for Focus names (Settings → General shows status and a button).
 

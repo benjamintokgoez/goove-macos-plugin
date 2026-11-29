@@ -16,7 +16,7 @@ struct ScenesTab: View {
                     Button { newScene() } label: { Image(systemName: "plus") }
                     Button { duplicate() } label: { Image(systemName: "plus.square.on.square") }.disabled(selection == nil)
                     Button { delete() } label: { Image(systemName: "minus") }.disabled(selection == nil || isUsed)
-                        .help(isUsed ? "Used by an automation" : "Delete scene")
+                        .help(isUsed ? "Used by an automation or at start-up" : "Delete scene")
                     Spacer()
                 }
                 .buttonStyle(.borderless).padding(8)
@@ -32,7 +32,9 @@ struct ScenesTab: View {
         .onAppear { if selection == nil { selection = model.config.scenes.first?.id } }
     }
 
-    private var isUsed: Bool { model.config.rules.contains { $0.sceneID == selection } }
+    private var isUsed: Bool {
+        model.config.rules.contains { $0.sceneID == selection } || (selection != nil && model.config.startup?.sceneID == selection)
+    }
 
     private func newScene() {
         let name = "New scene"

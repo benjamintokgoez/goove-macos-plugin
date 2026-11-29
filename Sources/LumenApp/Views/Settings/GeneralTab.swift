@@ -6,8 +6,9 @@ struct GeneralTab: View {
 
     var body: some View {
         Form {
+            startupSection
+
             Section("Behaviour") {
-                Toggle("Launch at login", isOn: Binding(get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
                 Stepper("Day starts at \(model.config.dayStartHour):00 (for “once per day” rules)",
                         value: model.binding(\.dayStartHour), in: 0...12)
                 Stepper("You count as away after \(Int(model.config.presenceIdleSeconds / 60)) min idle",
@@ -63,6 +64,49 @@ struct GeneralTab: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private var startupSection: some View {
+        let startup = model.config.startupSettings
+        return Section("When your Mac starts") {
+            Toggle("Launch at login", isOn: Binding(get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
+            Toggle("Turn the lamps on when Lumen starts", isOn: model.binding(\.startupSettings.turnOn))
+            if startup.turnOn {
+                if !model.launchAtLogin {
+                    Label("Launch at login is off, so the lamps only come on once you open Lumen yourself.",
+                          systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                }
+                Picker("Look", selection: model.binding(\.startupSettings.sceneID)) {
+                    Text("Daylight (fits the time of day)").tag(String?.none)
+                    ForEach(model.config.scenes) { Text($0.name).tag(String?.some($0.id)) }
+                }
+                Picker("Keep it for", selection: model.binding(\.startupSettings.minutes)) {
+                    ForEach(durationChoices(including: startup.minutes), id: \.self) { Text(durationLabel($0)).tag($0) }
+                }
+                if startup.sceneID == nil {
+                    HStack {
+                        Text("At least this bright, even at night")
+                        Slider(value: model.binding(\.startupSettings.minimumBrightness), in: 1...100)
+                        Text("\(Int(startup.minimumBrightness.rounded())) %").monospacedDigit().frame(width: 48)
+                    }
+                }
+                Text("Active automations, such as a call or the wake-up boost, still take priority. The start-up look ends early if your Mac sleeps or you choose anything yourself (a scene, a slider, pause). Waking from sleep doesn’t bring it back.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// The offered durations, plus whatever a hand-edited config.json says (0 = no time limit).
+    private func durationChoices(including current: Double) -> [Double] {
+        let offered: [Double] = [15, 30, 60, 120, 240]
+        return Set(offered + [current]).subtracting([0]).sorted() + [0]
+    }
+    private func durationLabel(_ minutes: Double) -> String {
+        if minutes == 0 { return "Until sleep or quit" }
+        if minutes >= 60, minutes.truncatingRemainder(dividingBy: 60) == 0 {
+            return minutes == 60 ? "1 hour" : "\(Int(minutes / 60)) hours"
+        }
+        return "\(Int(minutes)) minutes"
     }
 
     private var focusIcon: String {

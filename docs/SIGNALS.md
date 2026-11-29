@@ -53,8 +53,13 @@ macOS has **no public API that returns the active Focus's name**. Options, in th
   them on). A real shut down and the Quit button were not tried; Bluetooth lamps weren't either.
 * **Wake:** Wi-Fi often reconnects a few seconds after `didWake`. Commands that fail are retried with a 3 s back-off and
   the convergence loop fixes anything that slipped through.
-* **Login/boot:** the app is a Login Item (`SMAppService`), so "I just started my Mac" = first presence of the day
-  after `dayStartHour`; persisted in `state.json`.
+* **Login/boot:** with *Launch at login* on, the app is a Login Item (`SMAppService`), so it starts once you log in
+  (not at the login window). Each start of Lumen opens the **start-up look** (SPEC.md §3.1.1). If the network isn't up
+  yet, failed commands are retried. The wake-up boost is separate: first presence of the day after `dayStartHour`,
+  persisted in `state.json`. Verified 2026-11-29 on two `H16B0` over Wi-Fi by launching the app, with the curve
+  temporarily set to 0 % and the lamps off: start-up off → stayed off; no `startup` key → on at 30 %; scene `relax` →
+  40 % 2700 K; 15 s window → off again when checked at 35 s. A real reboot with the login item was not tried. Sleep
+  ending the start-up look is covered by unit tests only, not tried with a real sleep.
 
 ## Permissions the user will see (first run)
 1. **Local Network** (macOS 15+; text from `NSLocalNetworkUsageDescription`) — required for lamp discovery.

@@ -72,7 +72,24 @@ Non-goals (v1): multi-room/multi-user, Govee music/video sync, HomeKit/Matter, i
 
 1. Pause active → hold (no commands).
 2. Highest-priority among *overrides and active rules* (override default priority 1000 > any rule).
-3. Else the **base layer** (daylight curve applied to all lamps).
+3. Else, just after Lumen starts, the **start-up look** (§3.1.1).
+4. Else the **base layer** (daylight curve applied to all lamps).
+
+#### 3.1.1 Start-up look
+
+"Turn the lamps on when I start my Mac" (with *Launch at login*). It temporarily stands in for the base layer, so any
+active rule or override still wins, and it shows again when that rule ends within the window.
+
+| `startup` key | Default | Meaning |
+|---|---|---|
+| `turnOn` | `true` | `false` → rules and the daylight curve apply from the start |
+| `sceneID` | none | scene to show; none (or a deleted one) → the base layer, i.e. daylight |
+| `minutes` | `60` | how long it lasts at most, counted from Lumen's start; `0` → no time limit |
+| `minimumBrightness` | `30` | meanwhile, daylight-following brightness never goes below this (the curve is 0 % at night) |
+
+The first manual choice (scene, slider, timer, pause, *Back to automatic*) ends it for good, so it can't switch lamps back
+on after you turned them off. The Mac going to sleep ends it too: it applies on every start of Lumen, never on wake from
+sleep (display sleep and screen lock don't end it). A file without the `startup` key gets the defaults.
 
 ### 3.2 Rule semantics (precise)
 

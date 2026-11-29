@@ -77,6 +77,7 @@ struct MenuPopoverView: View {
         switch s.source {
         case .rule(let id): return model.config.rules.first { $0.id == id }?.name ?? "Rule"
         case .override: return s.overrideNames.first ?? "Manual"
+        case .startup: return "Start-up light"
         case .base: return "Daylight"
         case .paused: return "Automation paused"
         }

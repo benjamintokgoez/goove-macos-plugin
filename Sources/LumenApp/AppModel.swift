@@ -66,6 +66,7 @@ final class AppModel: ObservableObject {
 
         let c = Conductor(config: config, driver: r, dayState: store.loadDayState() ?? .init())
         conductor = c
+        await c.beginStartup()
         let sig = SystemSignals(conductor: c)
         sig.watchForQuit()
         signals = sig

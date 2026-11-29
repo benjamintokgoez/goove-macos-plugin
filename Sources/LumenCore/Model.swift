@@ -275,6 +275,32 @@ public struct LampConfig: Codable, Identifiable, Equatable, Sendable {
     public var usesBluetooth: Bool { transport == .bluetooth }
 }
 
+/// What happens when Lumen starts, which with "launch at login" on is when you start your Mac.
+public struct StartupSettings: Codable, Equatable, Sendable {
+    /// false → lamps just follow the automations from the start (the daylight curve keeps them dark at night).
+    public var turnOn: Bool
+    /// Scene to show; nil = the daylight look (`Config.base`).
+    public var sceneID: String?
+    /// How long it stands in for the base layer. 0 = no time limit. Sleep, a manual choice or quitting always ends it.
+    public var minutes: Double
+    /// Meanwhile, whatever follows the daylight curve is at least this bright (the curve is 0 % at night).
+    public var minimumBrightness: Double
+
+    public init(turnOn: Bool = true, sceneID: String? = nil, minutes: Double = 60, minimumBrightness: Double = 30) {
+        self.turnOn = turnOn; self.sceneID = sceneID; self.minutes = minutes; self.minimumBrightness = minimumBrightness
+    }
+
+    /// Missing keys take the defaults, so writing just `"startup": { "turnOn": false }` by hand is enough.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = StartupSettings()
+        turnOn = try c.decodeIfPresent(Bool.self, forKey: .turnOn) ?? d.turnOn
+        sceneID = try c.decodeIfPresent(String.self, forKey: .sceneID)
+        minutes = try c.decodeIfPresent(Double.self, forKey: .minutes) ?? d.minutes
+        minimumBrightness = try c.decodeIfPresent(Double.self, forKey: .minimumBrightness) ?? d.minimumBrightness
+    }
+}
+
 public struct Config: Codable, Equatable, Sendable {
     public var schemaVersion: Int
     public var lamps: [LampConfig]
@@ -290,15 +316,23 @@ public struct Config: Codable, Equatable, Sendable {
     public var presenceIdleSeconds: Double
     /// Fade used when a rule ends and nothing specific is configured.
     public var defaultReleaseTransition: Fade
+    /// nil = the defaults (config files from before this setting don't have the key). Read `startupSettings`.
+    public var startup: StartupSettings?
+
+    public var startupSettings: StartupSettings {
+        get { startup ?? StartupSettings() }
+        set { startup = newValue }
+    }
 
     public init(schemaVersion: Int = 1, lamps: [LampConfig] = [], scenes: [LumenScene], rules: [Rule],
                 curve: CircadianCurve = .standard,
                 base: LumenScene = LumenScene(id: "base", name: "Daylight", symbol: "sun.max", entries: [SceneEntry(.all, .daylight)]),
                 location: GeoLocation? = nil, dayStartHour: Int = 4, presenceIdleSeconds: Double = 600,
-                defaultReleaseTransition: Fade = Fade(seconds: 4)) {
+                defaultReleaseTransition: Fade = Fade(seconds: 4), startup: StartupSettings? = nil) {
         self.schemaVersion = schemaVersion; self.lamps = lamps; self.scenes = scenes; self.rules = rules
         self.curve = curve; self.base = base; self.location = location; self.dayStartHour = dayStartHour
         self.presenceIdleSeconds = presenceIdleSeconds; self.defaultReleaseTransition = defaultReleaseTransition
+        self.startup = startup
     }
 
     public func scene(_ id: String) -> LumenScene? { scenes.first { $0.id == id } }
@@ -313,6 +347,7 @@ public struct Config: Codable, Equatable, Sendable {
             if !seen.insert(r.id).inserted { issues.append("duplicate rule id '\(r.id)'") }
             if scene(r.sceneID) == nil { issues.append("rule '\(r.name)' uses unknown scene '\(r.sceneID)'") }
         }
+        if let id = startup?.sceneID, scene(id) == nil { issues.append("start-up uses unknown scene '\(id)'") }
         if curve.keys.isEmpty { issues.append("daylight curve has no keys") }
         let ids = Set(lamps.map(\.id))
         for s in scenes + [base] {

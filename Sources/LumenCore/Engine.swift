@@ -33,6 +33,8 @@ public enum DecisionSource: Equatable, Sendable {
     case paused
     case override(id: String)
     case rule(id: String)
+    /// No rule or override applies and Lumen has only just started: see `StartupSettings`.
+    case startup
     case base
 }
 
@@ -77,6 +79,8 @@ public struct Engine {
     private var previousActive: Set<String>?
     private var lastSource: DecisionSource?
     private var lastRuleTransition: Fade?
+    /// Set while the start-up look may still stand in for the base layer.
+    private var startedAt: Date?
     public var env: TimeEnv
 
     public init(config: Config, env: TimeEnv? = nil, dayState: DayState = DayState()) {
@@ -90,16 +94,33 @@ public struct Engine {
         self.env.location = config.location
     }
 
+    // MARK: Start-up
+
+    /// The app has just started. The first manual choice ends the start-up look, so it can't later switch back on
+    /// lamps you have turned off yourself. So does the Mac going to sleep: waking up is not starting up.
+    public mutating func beginStartup(at date: Date) { startedAt = date }
+    public mutating func endStartup() { startedAt = nil }
+
+    /// Settings and end (nil = no end) of the start-up look, if it applies at `now`. Once run out, it stays closed.
+    private mutating func startupWindow(at now: Date) -> (settings: StartupSettings, end: Date?)? {
+        guard let startedAt else { return nil }
+        let s = config.startupSettings
+        let end = s.minutes > 0 ? startedAt.addingTimeInterval(s.minutes * 60) : nil
+        if let end, now >= end { self.startedAt = nil; return nil }
+        return s.turnOn ? (s, end) : nil
+    }
+
     // MARK: Manual control
 
     public mutating func addOverride(_ o: Override) {
+        startedAt = nil
         overrides.removeAll { $0.id == o.id }
         overrides.append(o)
     }
-    public mutating func clearOverrides() { overrides.removeAll() }
+    public mutating func clearOverrides() { startedAt = nil; overrides.removeAll() }
     public mutating func clearOverride(id: String) { overrides.removeAll { $0.id == id } }
 
-    public mutating func pause(until date: Date?) { pausedUntil = date }
+    public mutating func pause(until date: Date?) { startedAt = nil; pausedUntil = date }
     public mutating func resume() { pausedUntil = nil }
     public func isPaused(at now: Date) -> Bool { pausedUntil.map { now < $0 } ?? false }
 
@@ -134,7 +155,8 @@ public struct Engine {
             return false
         }
 
-        let daylight = config.curve.sample(at: now, env: env)
+        var daylight = config.curve.sample(at: now, env: env)
+        let startup = startupWindow(at: now)
 
         // 4. Pause
         if isPaused(at: now) {
@@ -163,11 +185,16 @@ public struct Engine {
             transition = r.transition
             let since = runtime[r.id]?.activeSince
             reason = "\(r.name) — \(r.when.summary)" + (since.map { " (since \(formatMinutes(env.minuteOfDay($0))))" } ?? "")
+        } else if let (settings, end) = startup {
+            source = .startup
+            scene = settings.sceneID.flatMap { config.scene($0) } ?? config.base
+            daylight.brightness = max(daylight.brightness, settings.minimumBrightness)
+            reason = "Start-up: \(scene.name)" + (end.map { " until \(formatMinutes(env.minuteOfDay($0)))" } ?? "")
         }
 
         let changed = lastSource != nil && lastSource != source
         // When leaving a rule, use that rule's release transition.
-        if changed, source == .base, case .rule(let prevID)? = lastSource,
+        if changed, source == .base || source == .startup, case .rule(let prevID)? = lastSource,
            let prevRule = config.rules.first(where: { $0.id == prevID }) {
             transition = prevRule.releaseTransition ?? config.defaultReleaseTransition
         }

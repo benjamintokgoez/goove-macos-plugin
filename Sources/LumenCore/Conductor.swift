@@ -185,6 +185,9 @@ public actor Conductor {
     /// Providers call this when a signal changes; triggers an immediate evaluation.
     public func update(_ change: @Sendable (inout Facts) -> Void) async {
         change(&facts)
+        // Right here rather than in `step`: while a step is busy with a lamp, the wake-up could overwrite this fact
+        // before it was ever evaluated.
+        if facts.systemAsleep { engine.endStartup() }
         await step(now: time.now())
     }
 
@@ -193,6 +196,11 @@ public actor Conductor {
         engine.update(config: config)
         await step(now: time.now())
     }
+
+    // MARK: Start-up
+
+    /// Call when the app starts, before the first step: see `StartupSettings`.
+    public func beginStartup() { engine.beginStartup(at: time.now()) }
 
     // MARK: Manual control
 
