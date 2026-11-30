@@ -52,7 +52,7 @@ engine can be verified without a Mac.
   public, so tests (and `lumenctl demo`) drive simulated time in 0.25 s increments.
 * `FakeDriver` (unit tests) and `GoveeSimulator` (UDP on loopback, with a configurable packet-drop rate) stand in
   for hardware. The simulator speaks the same JSON as real lamps and replies to the client's listen port.
-* 194 tests: moving looks, remembered looks, the flash limit (with a random stress run), colour math, solar times (Berlin solstices ±8 min), curve properties (lamps dark all night, monotone
+* 197 tests: moving looks, remembered looks, the flash limit (with a random stress run), colour math, solar times (Berlin solstices ±8 min), curve properties (lamps dark all night, monotone
   evening), rule semantics (priority, linger, once-per-day, max-duration, midnight-wrapping windows, weekday
   windows, overrides, pause, restart), fade tracks, frame diffing, offline lamps, drift correction, Govee codec,
   discovery/control/status over real sockets, packet loss, Focus-DB parsing, editor helpers, config round-trip.

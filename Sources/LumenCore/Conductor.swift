@@ -277,9 +277,31 @@ public actor Conductor {
         var look = currentLook()
         look.apply(power: power.flatMap { $0 == .keep ? nil : $0 == .on }, brightness: brightness, color: color,
                    to: lamp.map { .lamp(id: $0) } ?? .all)
-        let scene = look.scene(id: "manual-adjust", name: "Manual", symbol: "slider.horizontal.3", lamps: config.lamps)
-        await activate(scene: scene, name: "Manual", clearOnContextChange: clearOnContextChange,
-                       transition: Fade(seconds: 0.25), restartMotion: false)
+        await activate(edited: look, name: "Manual", clearOnContextChange: clearOnContextChange,
+                       transition: Fade(seconds: 0.25))
+    }
+
+    /// The least `setAllPower` switches a lamp on with, if it was parked at 1 %: where the daylight curve leaves
+    /// lamps it has switched off at night. 1 % would look as if nothing had happened.
+    static let switchOnBrightness: Double = 30
+
+    /// All lamps off, or on again. Brightness, colour and a moving look are kept for when they come back.
+    public func setAllPower(_ on: Bool) async {
+        var look = currentLook()
+        look.apply(power: on, to: .all)
+        if on {
+            for (id, state) in look.lamps where state.brightness <= 1 {
+                look.lamps[id]?.brightness = Conductor.switchOnBrightness
+            }
+        }
+        await activate(edited: look, name: on ? "Lamps on" : "Lamps off", transition: Fade(seconds: 0.6))
+    }
+
+    private func activate(edited look: StudioLook, name: String, clearOnContextChange: Bool = true,
+                          transition: Fade) async {
+        let scene = look.scene(id: "manual-adjust", name: name, symbol: "slider.horizontal.3", lamps: config.lamps)
+        await activate(scene: scene, name: name, clearOnContextChange: clearOnContextChange,
+                       transition: transition, restartMotion: false)
     }
 
     /// "Keep this look": remember what is chosen right now, even while an automation is in charge.

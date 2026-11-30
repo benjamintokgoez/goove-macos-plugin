@@ -80,6 +80,60 @@ final class ConductorTests: XCTestCase {
         else if kelvin != nil { XCTFail("expected kelvin colour, got \(s.color)", file: file, line: line) }
     }
 
+    // MARK: All lamps off / on
+
+    func testSetAllPowerBringsEachLampBackAsItWas() async {
+        let t0 = mon(14)
+        let (c, d, time) = make(at: t0, initial: ["A": .off, "B": .off])
+        await c.adjustManual(lamp: "A", brightness: 80, color: .kelvin(4000))
+        await c.adjustManual(lamp: "B", brightness: 20, color: .kelvin(2700))
+        await run(c, time, from: t0, seconds: 3)
+
+        await c.setAllPower(false)
+        await run(c, time, from: t0.addingTimeInterval(4), seconds: 3)
+        var a = await d.state("A"), b = await d.state("B")
+        XCTAssertEqual(a?.on, false)
+        XCTAssertEqual(b?.on, false)
+
+        await c.setAllPower(true)
+        await run(c, time, from: t0.addingTimeInterval(8), seconds: 3)
+        a = await d.state("A"); b = await d.state("B")
+        assertState(a, on: true, brightness: 80, kelvin: 4000)
+        assertState(b, on: true, brightness: 20, kelvin: 2700)
+    }
+
+    func testSetAllPowerAtNightIsBrightEnoughToSee() async {
+        let t0 = mon(2)
+        let (c, d, time) = make(at: t0, initial: ["A": .off, "B": .off])
+        await c.syncFromLamps()
+        await run(c, time, from: t0, seconds: 1)
+
+        await c.setAllPower(true)
+        await run(c, time, from: t0.addingTimeInterval(2), seconds: 3)
+        for lamp in ["A", "B"] {
+            let state = await d.state(lamp)
+            assertState(state, on: true, brightness: 30, kelvin: 2000)
+        }
+    }
+
+    func testLampsTurnedOffStayOffAfterACall() async {
+        let t0 = mon(14)
+        let (c, d, time) = make(at: t0, initial: ["A": lit, "B": lit])
+        await c.syncFromLamps()
+        await c.setAllPower(false)
+        await run(c, time, from: t0, seconds: 3)
+
+        await c.update { $0.cameraActive = true }
+        await run(c, time, from: t0.addingTimeInterval(4), seconds: 3)
+        var a = await d.state("A")
+        XCTAssertEqual(a?.on, true, "the call automation still takes over")
+
+        await c.update { $0.cameraActive = false }
+        await run(c, time, from: t0.addingTimeInterval(8), seconds: 20)
+        a = await d.state("A")
+        XCTAssertEqual(a?.on, false)
+    }
+
     // MARK: Shutting down (the app is quitting)
 
     let lit = LampState(on: true, brightness: 80, color: .kelvin(4000))

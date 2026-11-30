@@ -18,6 +18,7 @@ struct MenuPopoverView: View {
             if lamps.isEmpty {
                 emptyState
             } else {
+                powerButton
                 HStack(alignment: .top, spacing: 8) {
                     ForEach(lamps) { l in LampCard(lamp: l, linked: linked) }
                 }
@@ -92,6 +93,16 @@ struct MenuPopoverView: View {
             return "\(Int(s.daylight.kelvin.rounded())) K · \(Int(s.daylight.brightness.rounded()))% by the daylight curve"
         }
         return s.reason
+    }
+
+    /// Offers "off" while any lamp is set to be lit, "on" once all are dark.
+    private var powerButton: some View {
+        let anyOn = lamps.contains { ($0.base ?? $0.shown ?? $0.target)?.on == true }
+        return Button { model.setAllPower(!anyOn) } label: {
+            Label(anyOn ? "Turn lamps off" : "Turn lamps on", systemImage: "power").frame(maxWidth: .infinity)
+        }
+        .controlSize(.large)
+        .disabled(model.snapshot == nil)
     }
 
     private var emptyState: some View {

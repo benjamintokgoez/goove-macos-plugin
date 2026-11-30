@@ -14,7 +14,7 @@ different looks per Focus mode — all configurable, all explainable ("why is it
 
 | Part | State |
 |---|---|
-| Engine: rules, priorities, daylight curve, sun times, scenes, overrides, pause, fades | ✅ 194 tests pass on macOS 27.2 (Swift 6.4.2), including the Studio engine; Linux (Swift 6.1.3) last ran an earlier 102 and has not been rerun since |
+| Engine: rules, priorities, daylight curve, sun times, scenes, overrides, pause, fades | ✅ 197 tests pass on macOS 27.2 (Swift 6.4.2), including the Studio engine; Linux (Swift 6.1.3) last ran an earlier 102 and has not been rerun since |
 | Govee LAN driver (discovery, control, status, rate gate, retry, drift correction) | ✅ tested over **real UDP sockets against a simulated lamp**, incl. 40 % packet loss |
 | Studio window, "Remember my look", moving looks, flash limit | 🟡 engine unit-tested; window checked with a scripted run against pretend lamps. On two real lamps (Wi-Fi) the owner reported that a still look, *Aurora*, the camera takeover and the restore after a restart worked; other moving styles are untried there ([`docs/STUDIO.md`](docs/STUDIO.md)) |
 | `lumenctl` (scan/status/set/eval/curve/check/init/demo) | ✅ builds; `eval`, `curve`, `check`, `init`, `demo` run here; `scan/status/set` need your lamps |
@@ -27,7 +27,7 @@ different looks per Focus mode — all configurable, all explainable ("why is it
 
 ## Try it (any machine with Swift ≥ 5.9, no lamps needed)
 ```bash
-swift test                                   # 194 tests
+swift test                                   # 197 tests
 swift run lumenctl demo                      # a whole day, real UDP, simulated lamps
 swift run lumenctl eval --time 07:10 --first-activity 07:00          # who wins at 07:10?
 swift run lumenctl eval --time 14:00 --camera --focus Work           # call during Work focus

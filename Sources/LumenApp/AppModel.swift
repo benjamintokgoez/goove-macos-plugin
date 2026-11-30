@@ -317,6 +317,8 @@ final class AppModel: ObservableObject {
         Task { await conductor?.adjustManual(lamp: lamp, power: power.map { $0 ? .on : .off }, brightness: brightness, color: color) }
     }
 
+    func setAllPower(_ on: Bool) { Task { await conductor?.setAllPower(on) } }
+
     func pause(minutes: Double?) { Task { await conductor?.pause(forSeconds: minutes.map { $0 * 60 }) } }
     func resume() { Task { await conductor?.resume(); await conductor?.clearOverrides() } }
     func clearOverrides() { Task { await conductor?.clearOverrides() } }
